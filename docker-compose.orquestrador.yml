@@ -1,0 +1,42 @@
+# AGENTE ORQUESTRADOR NO CONTÊINER — complemento do docker-compose.ec2.yml
+#
+#   CODIGO_ORQUESTRADOR=/data/codigo docker compose -f docker-compose.yml -f docker-compose.ec2.yml \
+#       -f docker-compose.orquestrador.yml up -d --build
+#
+# O Orquestrador corrige o código, valida, faz commit e push. A imagem é só de leitura e não leva o .git, então o código
+# passa a vir de um CLONE GIT na EC2, montado em /app (a imagem continua dando o Python, as dependências, o Chromium e o Git):
+#
+#   sudo git clone https://github.com/<conta>/<repositório>.git /data/codigo
+#   sudo git -C /data/codigo checkout <ramo publicado>
+#   sudo chown -R 10001:10001 /data/codigo           (o contêiner roda com o usuário 10001)
+#
+# Para o push, o clone precisa de credencial própria (chave de deploy ou token só deste repositório); sem ela o
+# Orquestrador corrige e faz commit, mas não envia. Nunca use o seu token pessoal.
+# Depois do commit, o Orquestrador manda SIGHUP para o gunicorn (GUNICORN_PIDFILE) e o site passa a usar o código novo;
+# o worker usa o código novo quando reiniciar (docker compose restart worker).
+# Atenção: com este arquivo o código que roda é o do clone, não o da imagem. Uma dependência nova (requirements.txt)
+# exige gerar a imagem de novo.
+#
+# Para testar no Docker Desktop, use um clone descartável (nunca a pasta em que você trabalha):
+#   git clone . ../mentoria-orquestrador  &&  CODIGO_ORQUESTRADOR=../mentoria-orquestrador docker compose ... up -d
+
+x-codigo: &codigo
+  volumes:
+    - ${CODIGO_ORQUESTRADOR:?defina CODIGO_ORQUESTRADOR com a pasta do clone Git do código}:/app
+  environment:
+    # O clone pertence a outro usuário do host: o Git só aceita trabalhar nele com safe.directory
+    GIT_CONFIG_COUNT: "1"
+    GIT_CONFIG_KEY_0: safe.directory
+    GIT_CONFIG_VALUE_0: /app
+    GIT_AUTHOR_NAME: ${ORQUESTRADOR_GIT_NOME:-Agente Orquestrador}
+    GIT_AUTHOR_EMAIL: ${ORQUESTRADOR_GIT_EMAIL:-orquestrador@mentoria.invalid}
+    GIT_COMMITTER_NAME: ${ORQUESTRADOR_GIT_NOME:-Agente Orquestrador}
+    GIT_COMMITTER_EMAIL: ${ORQUESTRADOR_GIT_EMAIL:-orquestrador@mentoria.invalid}
+
+services:
+  web:
+    <<: *codigo
+  worker:
+    <<: *codigo
+  migrar:
+    <<: *codigo

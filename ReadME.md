@@ -279,8 +279,11 @@ mentoria/
 		a estrutura, copia os dados de um SQLite antigo (opcional) e cria os backups agendados padrão. Pode rodar de novo.
 		Hospedagens (HOSPEDAGEM no .env) e o que funciona em cada uma:
 		- Servidor próprio ou máquina virtual na AWS (EC2/Lightsail), GCP (Compute Engine) ou Azure: tudo funciona.
-		- Contêiner (AWS App Runner/ECS, GCP Cloud Run, Azure App Service/Container Apps): banco gerenciado; arquivos e
-		  backups só com volume montado; agentes e Orquestrador desligados; tarefas por agendador da nuvem.
+		- Contêiner gerenciado (AWS App Runner/ECS, GCP Cloud Run, Azure App Service/Container Apps): banco gerenciado;
+		  arquivos e backups só com volume montado; agentes e Orquestrador desligados; tarefas por agendador da nuvem.
+		- Contêiner Docker numa EC2 (aws_ec2_conteiner, docker-compose.ec2.yml): tudo funciona — volumes no EBS,
+		  worker das tarefas e backups, agentes e OmniTest (imagem com Chromium, AGENTES=1) e Orquestrador com o código
+		  num clone Git montado (docker-compose.orquestrador.yml). Detalhes em deploy/aws/LEIAME.md.
 		- PythonAnywhere: MySQL incluso (PostgreSQL pago, sem SQL Server); agentes OmniTest desligados (sem Chromium).
 		Bancos por hospedagem: máquina virtual = MySQL, PostgreSQL, SQL Server ou SQLite; contêiner = MySQL, PostgreSQL ou
 		SQL Server gerenciados; PythonAnywhere = MySQL, PostgreSQL ou SQLite.
@@ -289,8 +292,8 @@ mentoria/
 		mensal (12) e manuais. BACKUP_DIR_EXTERNO recebe uma segunda cópia de cada backup fora do servidor (disco de
 		rede, volume da nuvem ou pasta do rclone), com a mesma retenção.
 		Guias: deploy/ubuntu, deploy/aws, deploy/gcp, deploy/azure, deploy/pythonanywhere; imagem no Dockerfile da raiz (docker-compose.yml para rodar localmente).
-		Docker Desktop: docker-compose.yml simula um CONTÊINER (agentes desligados de propósito). Para simular uma EC2 (agentes,
-		Chromium e backup em volume): docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d --build
+		Docker Desktop: docker-compose.yml simula um CONTÊINER GERENCIADO (agentes desligados de propósito). Para o contêiner
+		numa EC2 (agentes, Chromium, worker e backup em volume): docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d --build
 		Tela: Administração › Sistema › Ambiente e compatibilidade mostra a hospedagem, o banco, as pastas e cada recurso
 		ligado, com atenção ou desligado (com o motivo e como ligar). As rotas dos agentes e o backup consultam a mesma
 		verificação e se desligam sozinhos onde não funcionam. Código: ambiente.py e instalar.py.

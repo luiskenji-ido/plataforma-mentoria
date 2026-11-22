@@ -10,6 +10,7 @@ Fim a Fim e permitir processos em segundo plano para a validação. A tela mostr
 import glob
 import os
 import shutil
+import signal
 import subprocess
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -96,12 +97,35 @@ def capacidades():
             'pode_validar_tudo': pode_corrigir and chromium, 'pode_push': pode_corrigir and bool(remoto)}
 
 
+def _recarregar_gunicorn():
+    """No contêiner (gunicorn com GUNICORN_PIDFILE, padrão /tmp/gunicorn.pid): SIGHUP no processo principal troca os
+    processos web por outros com o código novo, sem derrubar as conexões. None quando não é o caso."""
+    sinal = getattr(signal, 'SIGHUP', None)  # só existe no Linux (o contêiner)
+    if os.environ.get('MENTORIA_CONTEINER') != '1' or sinal is None:
+        return None
+    arquivo = os.environ.get('GUNICORN_PIDFILE') or '/tmp/gunicorn.pid'
+    try:
+        with open(arquivo, encoding='utf-8') as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+    try:
+        os.kill(pid, sinal)
+    except OSError as e:
+        return False, f'Não foi possível recarregar o gunicorn (PID {pid}): {e}'
+    return True, ('Gunicorn recarregado: o site já usa o código novo. O worker das tarefas agendadas passa a usá-lo '
+                  'quando o contêiner dele reiniciar (docker compose restart worker).')
+
+
 def recarregar_aplicacao():
     """Depois do commit, faz o site usar o código novo. Devolve (ok, mensagem)."""
     comando = os.environ.get('ORQUESTRADOR_COMANDO_RECARREGAR', '').strip()
     if comando:
         r = subprocess.run(comando, shell=True, cwd=RAIZ, capture_output=True, text=True, timeout=120)  # nosec: comando definido pelo administrador no .env
         return r.returncode == 0, f"Comando de recarga executado ({r.returncode})."
+    recarregou = _recarregar_gunicorn()
+    if recarregou:
+        return recarregou
     onde = nome()
     if onde == 'PythonAnywhere':
         usuario = (os.environ.get('USER') or os.path.basename(os.path.expanduser('~'))).lower()

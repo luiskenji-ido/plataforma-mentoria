@@ -7,7 +7,8 @@ Cada cliente tem a própria instalação e escolhe, no instalador (instalar.py),
   Hospedagem (HOSPEDAGEM no .env)              Tipo
   servidor          Servidor próprio (Linux)     máquina virtual: tudo funciona
   aws_vm / gcp_vm / azure_vm                     máquina virtual na nuvem: tudo funciona
-  aws_conteiner / gcp_conteiner / azure_conteiner  contêiner: disco apagado a cada reinício, salvo com volume montado
+  aws_conteiner / gcp_conteiner / azure_conteiner  contêiner gerenciado: disco apagado a cada reinício, salvo com volume
+  aws_ec2_conteiner                              contêiner Docker numa EC2: volumes no EBS, worker e agentes (tudo funciona)
   pythonanywhere    PythonAnywhere               hospedagem gerenciada: sem SQL Server e sem navegador para os agentes
   computador        Desenvolvimento
 
@@ -39,6 +40,8 @@ HOSPEDAGENS = {
     'aws_conteiner': ('AWS · contêiner (App Runner / ECS / Lambda)', 'conteiner'),
     'gcp_conteiner': ('GCP · contêiner (Cloud Run)', 'conteiner'),
     'azure_conteiner': ('Azure · contêiner (App Service / Container Apps)', 'conteiner'),
+    # Docker (compose) numa EC2: a máquina é nossa, então nada encerra processos nem apaga o EBS (docker-compose.ec2.yml)
+    'aws_ec2_conteiner': ('AWS · contêiner Docker na EC2', 'conteiner_vm'),
     'pythonanywhere': ('PythonAnywhere', 'gerenciada'),
     'computador': ('Computador de desenvolvimento', 'computador'),
 }
@@ -59,6 +62,7 @@ BANCOS = {
 BANCOS_POR_TIPO = {
     'vm': ['mysql', 'postgresql', 'mssql', 'sqlite'],
     'conteiner': ['mysql', 'postgresql', 'mssql'],          # banco gerenciado da nuvem; SQLite se perderia com o disco
+    'conteiner_vm': ['mysql', 'postgresql', 'mssql'],       # MySQL em contêiner com dados no EBS, ou banco gerenciado (RDS)
     'gerenciada': ['mysql', 'postgresql', 'sqlite'],        # PythonAnywhere: MySQL incluso, PostgreSQL pago, sem SQL Server
     'computador': ['sqlite', 'mysql', 'postgresql', 'mssql'],
 }
@@ -67,6 +71,7 @@ BANCOS_POR_TIPO = {
 PASTA_BACKUP_PADRAO = {
     'vm': '/var/backups/mentoria',
     'conteiner': '/dados/backups',                          # volume montado (EFS, Filestore / Cloud Storage, Azure Files)
+    'conteiner_vm': '/dados/backups',                       # volume no EBS de dados da EC2
     'gerenciada': '~/backups/mentoria',
     'computador': '',                                       # vazio = instance/backups
 }
@@ -75,22 +80,25 @@ AGENDAMENTOS_PADRAO = [('Diário', '02:30', 'diario', 7), ('Semanal', '03:00', '
 
 # O que funciona em cada tipo de hospedagem (texto da tela e do instalador): ligado / limitado / desligado
 MATRIZ = [
-    # recurso,                                  vm,          conteiner,                                   gerenciada (PythonAnywhere)
-    ('Telas, cadastros, relatórios e certificados', ('ligado', ''), ('ligado', ''), ('ligado', '')),
-    ('Arquivos enviados, logos e documentos',   ('ligado', ''), ('limitado', 'só com volume montado em /app/uploads e /app/instance'), ('ligado', '')),
-    ('Backups agendados',                       ('ligado', ''), ('limitado', 'use o backup do banco gerenciado; com volume, também o da plataforma'), ('ligado', 'tarefa agendada na aba Tasks')),
-    ('Lembretes e avisos automáticos',          ('ligado', 'timer do systemd'), ('limitado', 'agendador da nuvem chamando tarefas_agendadas.py'), ('ligado', 'aba Tasks')),
-    ('E-mail, Google e Microsoft 365',          ('ligado', ''), ('ligado', ''), ('ligado', 'Google e Microsoft exigem conta paga (lista de sites liberados)')),
-    ('Assistente e IAs (Claude / Gemini)',      ('ligado', ''), ('ligado', ''), ('ligado', 'conta paga para acessar as APIs')),
-    ('Agentes de Segurança, Banco e Funcionalidades', ('ligado', ''), ('desligado', 'processos em segundo plano são encerrados'), ('limitado', 'rodam mais devagar')),
-    ('Agentes OmniTest (navegador)',            ('ligado', 'precisa do Chromium'), ('desligado', 'sem navegador no contêiner'), ('desligado', 'sem Chromium')),
-    ('Agente Orquestrador (corrige o código)',  ('ligado', 'precisa do Git'), ('desligado', 'código só de leitura'), ('limitado', 'Git e processos limitados')),
+    # recurso, máquina virtual, contêiner gerenciado, contêiner na EC2 e hospedagem gerenciada (PythonAnywhere)
+    ('Telas, cadastros, relatórios e certificados', ('ligado', ''), ('ligado', ''), ('ligado', ''), ('ligado', '')),
+    ('Arquivos enviados, logos e documentos',   ('ligado', ''), ('limitado', 'só com volume montado em /app/uploads e /app/instance'), ('ligado', 'volume no EBS (ou bucket S3)'), ('ligado', '')),
+    ('Backups agendados',                       ('ligado', ''), ('limitado', 'use o backup do banco gerenciado; com volume, também o da plataforma'), ('ligado', 'worker com mysqldump; pasta no volume do EBS'), ('ligado', 'tarefa agendada na aba Tasks')),
+    ('Lembretes e avisos automáticos',          ('ligado', 'timer do systemd'), ('limitado', 'agendador da nuvem chamando tarefas_agendadas.py'), ('ligado', 'serviço worker do docker compose'), ('ligado', 'aba Tasks')),
+    ('E-mail, Google e Microsoft 365',          ('ligado', ''), ('ligado', ''), ('ligado', ''), ('ligado', 'Google e Microsoft exigem conta paga (lista de sites liberados)')),
+    ('Assistente e IAs (Claude / Gemini)',      ('ligado', ''), ('ligado', ''), ('ligado', ''), ('ligado', 'conta paga para acessar as APIs')),
+    ('Agentes de Segurança, Banco e Funcionalidades', ('ligado', ''), ('desligado', 'processos em segundo plano são encerrados'), ('ligado', 'relatórios no volume do EBS'), ('limitado', 'rodam mais devagar')),
+    ('Agentes OmniTest (navegador)',            ('ligado', 'precisa do Chromium'), ('desligado', 'sem navegador no contêiner'), ('ligado', 'imagem com Chromium (AGENTES=1)'), ('desligado', 'sem Chromium')),
+    ('Agente Orquestrador (corrige o código)',  ('ligado', 'precisa do Git'), ('desligado', 'código só de leitura'), ('ligado', 'código num clone Git montado do EBS'), ('limitado', 'Git e processos limitados')),
 ]
-COLUNAS_MATRIZ = {'vm': 1, 'conteiner': 2, 'gerenciada': 3, 'computador': 1}
+COLUNAS_MATRIZ = {'vm': 1, 'conteiner': 2, 'conteiner_vm': 3, 'gerenciada': 4, 'computador': 1}
+# Tipos em que a plataforma roda dentro de um contêiner (sem volume, o disco se apaga a cada reinício)
+TIPOS_CONTEINER = ('conteiner', 'conteiner_vm')
 # Cabeçalho da matriz: o tipo de hospedagem e as nuvens de cada um (a mesma ordem das colunas)
 NOMES_COLUNAS = [
     ('vm', 'Máquina virtual', ['AWS EC2 / Lightsail', 'GCP Compute Engine', 'Azure VM', 'Servidor próprio']),
     ('conteiner', 'Contêiner', ['AWS App Runner / ECS', 'GCP Cloud Run', 'Azure Container Apps']),
+    ('conteiner_vm', 'Contêiner na EC2', ['AWS EC2 + Docker Compose']),
     ('gerenciada', 'Hospedagem gerenciada', ['PythonAnywhere']),
 ]
 
@@ -123,6 +131,8 @@ def hospedagem():
     aws = aws_servico()
     if aws in ('ecs', 'app_runner', 'lambda'):
         return 'aws_conteiner'
+    if aws == 'ec2' and os.environ.get('MENTORIA_CONTEINER') == '1':
+        return 'aws_ec2_conteiner'
     if aws in ('elastic_beanstalk', 'ec2'):
         return 'aws_vm'
     if sys.platform.startswith('linux'):
@@ -175,8 +185,8 @@ def nome_hospedagem(chave=None):
 
 
 def disco_persistente():
-    """Contêiner só guarda arquivos com volume montado (DISCO_PERSISTENTE=1, gravado pelo instalador)."""
-    return tipo_hospedagem() != 'conteiner' or os.environ.get('DISCO_PERSISTENTE') == '1'
+    """Contêiner só guarda arquivos com volume montado (DISCO_PERSISTENTE=1, gravado pelo instalador e pelo compose)."""
+    return tipo_hospedagem() not in TIPOS_CONTEINER or os.environ.get('DISCO_PERSISTENTE') == '1'
 
 
 def arquivos_em_bucket():
@@ -394,7 +404,7 @@ def recursos():
     banco, _ = _estado_do_banco()
     itens.append(banco)
     itens.append(_estado_das_migracoes())
-    if tipo == 'conteiner' and d == 'sqlite':
+    if tipo in TIPOS_CONTEINER and d == 'sqlite' and not disco_persistente():
         itens.append(_item('banco_local', 'Banco num contêiner', 'desligado', 'O SQLite fica no disco do contêiner e se perde a cada reinício.',
                            'Use um banco gerenciado (RDS, Cloud SQL ou Azure Database) no DATABASE_URL.', 'Banco de dados'))
 
@@ -445,6 +455,7 @@ def recursos():
         como = {'vm': 'sudo systemctl enable --now mentoria-tarefas.timer',
                 'gerenciada': 'PythonAnywhere › Tasks: tarefa de hora em hora com python tarefas_agendadas.py',
                 'conteiner': 'Agendador da nuvem (EventBridge, Cloud Scheduler ou Azure Logic Apps) chamando tarefas_agendadas.py',
+                'conteiner_vm': 'Suba o serviço worker do docker compose (python tarefas_agendadas.py --continuo).',
                 'computador': 'Rode python tarefas_agendadas.py (o python app.py faz só os backups).'}[tipo]
         itens.append(_item('tarefas', 'Lembretes, avisos e backups agendados', 'atencao',
                            f"Sem execução nas últimas 3 horas (última: {ultima:%d/%m/%Y %H:%M})." if ultima else 'As tarefas agendadas ainda não rodaram neste servidor.',
@@ -478,27 +489,39 @@ def recursos():
 
     # Agentes
     segundo_plano = tipo != 'conteiner'
-    itens.append(_item('agentes', 'Agentes de Segurança, Banco e Funcionalidades', 'ligado' if segundo_plano else 'desligado',
-                       'Rodam em segundo plano neste servidor.' if segundo_plano else 'O contêiner encerra processos em segundo plano.',
-                       '' if segundo_plano else 'Rode os agentes numa máquina virtual (no Docker Desktop, simule a EC2 com '
-                                                'docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).', 'Agentes'))
+    if not segundo_plano:
+        itens.append(_item('agentes', 'Agentes de Segurança, Banco e Funcionalidades', 'desligado',
+                           'O contêiner encerra processos em segundo plano.',
+                           'Rode os agentes numa máquina virtual ou num contêiner na EC2 (no Docker Desktop: '
+                           'docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).', 'Agentes'))
+    elif tipo == 'conteiner_vm' and not disco_persistente():
+        itens.append(_item('agentes', 'Agentes de Segurança, Banco e Funcionalidades', 'atencao',
+                           'Rodam, mas os relatórios e o estado somem quando o contêiner é recriado.',
+                           'Monte volumes em /app/instance e /app/Agent Reports e defina DISCO_PERSISTENTE=1 (docker-compose.ec2.yml).', 'Agentes'))
+    else:
+        itens.append(_item('agentes', 'Agentes de Segurança, Banco e Funcionalidades', 'ligado', 'Rodam em segundo plano neste servidor.', '', 'Agentes'))
     chromium = chromium_disponivel()
     fim_a_fim = segundo_plano and chromium
+    como_chromium = ('Gere a imagem com o navegador: --build-arg AGENTES=1 (o docker-compose.ec2.yml já faz isso).' if tipo == 'conteiner_vm'
+                     else 'pip install playwright && python -m playwright install --with-deps chromium')
     itens.append(_item('omnitest', 'Agentes OmniTest (testes no navegador)', 'ligado' if fim_a_fim else 'desligado',
                        'Chromium disponível.' if fim_a_fim else ('Sem o navegador Chromium.' if segundo_plano else 'O contêiner encerra processos em segundo plano.'),
-                       '' if fim_a_fim else 'pip install playwright && python -m playwright install --with-deps chromium', 'Agentes'))
+                       '' if fim_a_fim else como_chromium, 'Agentes'))
     orq = capacidades_orquestrador()
     motivos = [v['texto'] for v in (orq.get('itens') or {}).values() if not v.get('ok')][:2]
+    como_orq = ('Monte um clone Git do código em /app (docker-compose.orquestrador.yml, com o dono uid 10001).' if tipo == 'conteiner_vm'
+                else 'Precisa de máquina virtual com o código num repositório Git (git clone).')
     itens.append(_item('orquestrador', 'Agente Orquestrador (corrige o código)', 'ligado' if orq.get('pode_corrigir') else 'desligado',
                        'Repositório Git gravável e processos em segundo plano.' if orq.get('pode_corrigir') else ' '.join(motivos) or 'Indisponível.',
-                       '' if orq.get('pode_corrigir') else 'Precisa de máquina virtual com o código num repositório Git (git clone).', 'Agentes'))
+                       '' if orq.get('pode_corrigir') else como_orq, 'Agentes'))
     return itens
 
 
 def disponivel(chave):
     """(ok, motivo) de um recurso, para as rotas desligarem o que não funciona aqui. Recurso desconhecido = disponível."""
     rapidos = {
-        'agentes': lambda: (tipo_hospedagem() != 'conteiner', 'O contêiner encerra processos em segundo plano: rode os agentes numa máquina virtual.'),
+        'agentes': lambda: (tipo_hospedagem() != 'conteiner',
+                            'O contêiner encerra processos em segundo plano: rode os agentes numa máquina virtual ou num contêiner na EC2.'),
         'omnitest': lambda: (tipo_hospedagem() != 'conteiner' and chromium_disponivel(),
                              'Sem o navegador Chromium neste servidor: os agentes OmniTest não rodam aqui.'),
         'backup': lambda: _backup_disponivel(),

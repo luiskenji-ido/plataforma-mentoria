@@ -6,6 +6,7 @@ Configuração do gunicorn (servidor do contêiner). Tudo vem do ambiente; os pa
 - GUNICORN_TIMEOUT (120 s): pedido mais longo aceito (respostas das IAs podem demorar).
 - GUNICORN_GRACEFUL_TIMEOUT (30 s): no SIGTERM, o gunicorn para de aceitar conexões, /readyz passa a responder 503
   e os pedidos em andamento têm este tempo para terminar; depois os processos fecham as conexões do banco e saem.
+- GUNICORN_PIDFILE (/tmp/gunicorn.pid): PID do processo principal (recarga do código pelo Agente Orquestrador).
 - FORWARDED_ALLOW_IPS: IPs do proxy/balanceador em que se confia para X-Forwarded-* (padrão: só local).
 """
 
@@ -21,6 +22,8 @@ keepalive = 5
 forwarded_allow_ips = os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1")
 # Sistema de arquivos só de leitura: o batimento dos processos fica em memória
 worker_tmp_dir = "/dev/shm" if os.path.isdir("/dev/shm") else None
+# PID do processo principal: o Agente Orquestrador manda SIGHUP para o site usar o código corrigido
+pidfile = os.environ.get("GUNICORN_PIDFILE", "/tmp/gunicorn.pid")
 # Limites do pedido HTTP (cabeçalhos); o tamanho do corpo é limitado pelo app (MAX_CONTENT_LENGTH)
 limit_request_line = 8190
 limit_request_fields = 100

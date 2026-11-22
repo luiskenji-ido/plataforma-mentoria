@@ -1970,16 +1970,46 @@ LITERAIS.update({
     'Compatibilidade por tipo de hospedagem': ('Compatibility by hosting type', 'Compatibilidad por tipo de alojamiento'),
     'Máquina virtual': ('Virtual machine', 'Máquina virtual'), 'Contêiner': ('Container', 'Contenedor'),
     'Bancos suportados': ('Supported databases', 'Bases de datos admitidas'),
+    # Contêiner Docker numa EC2 (ambiente.py)
+    'Contêiner na EC2': ('Container on EC2', 'Contenedor en EC2'),
+    'AWS · contêiner Docker na EC2': ('AWS · Docker container on EC2', 'AWS · contenedor Docker en EC2'),
+    'volume no EBS (ou bucket S3)': ('EBS volume (or S3 bucket)', 'volumen en EBS (o bucket S3)'),
+    'worker com mysqldump; pasta no volume do EBS': ('worker with mysqldump; folder on the EBS volume', 'worker con mysqldump; carpeta en el volumen EBS'),
+    'serviço worker do docker compose': ('docker compose worker service', 'servicio worker de docker compose'),
+    'relatórios no volume do EBS': ('reports on the EBS volume', 'informes en el volumen EBS'),
+    'imagem com Chromium (AGENTES=1)': ('image with Chromium (AGENTES=1)', 'imagen con Chromium (AGENTES=1)'),
+    'código num clone Git montado do EBS': ('code in a Git clone mounted from EBS', 'código en un clon Git montado desde EBS'),
+    'Rode os agentes numa máquina virtual ou num contêiner na EC2 (no Docker Desktop: docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).': (
+        'Run the agents on a virtual machine or in a container on EC2 (on Docker Desktop: docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).',
+        'Ejecute los agentes en una máquina virtual o en un contenedor en EC2 (en Docker Desktop: docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).'),
+    'Rodam, mas os relatórios e o estado somem quando o contêiner é recriado.': (
+        'They run, but reports and state are lost when the container is recreated.',
+        'Se ejecutan, pero los informes y el estado se pierden al recrear el contenedor.'),
+    'Monte volumes em /app/instance e /app/Agent Reports e defina DISCO_PERSISTENTE=1 (docker-compose.ec2.yml).': (
+        'Mount volumes at /app/instance and /app/Agent Reports and set DISCO_PERSISTENTE=1 (docker-compose.ec2.yml).',
+        'Monte volúmenes en /app/instance y /app/Agent Reports y defina DISCO_PERSISTENTE=1 (docker-compose.ec2.yml).'),
+    'Gere a imagem com o navegador: --build-arg AGENTES=1 (o docker-compose.ec2.yml já faz isso).': (
+        'Build the image with the browser: --build-arg AGENTES=1 (docker-compose.ec2.yml already does it).',
+        'Genere la imagen con el navegador: --build-arg AGENTES=1 (docker-compose.ec2.yml ya lo hace).'),
+    'Monte um clone Git do código em /app (docker-compose.orquestrador.yml, com o dono uid 10001).': (
+        'Mount a Git clone of the code at /app (docker-compose.orquestrador.yml, owned by uid 10001).',
+        'Monte un clon Git del código en /app (docker-compose.orquestrador.yml, con dueño uid 10001).'),
+    'Suba o serviço worker do docker compose (python tarefas_agendadas.py --continuo).': (
+        'Start the docker compose worker service (python tarefas_agendadas.py --continuo).',
+        'Inicie el servicio worker de docker compose (python tarefas_agendadas.py --continuo).'),
+    'O contêiner encerra processos em segundo plano: rode os agentes numa máquina virtual ou num contêiner na EC2.': (
+        'The container stops background processes: run the agents on a virtual machine or in a container on EC2.',
+        'El contenedor detiene los procesos en segundo plano: ejecute los agentes en una máquina virtual o en un contenedor en EC2.'),
     'Agendamentos padrão criados: Diário, Semanal e Mensal.': ('Default schedules created: Daily, Weekly and Monthly.', 'Programaciones predeterminadas creadas: Diaria, Semanal y Mensual.'),
     'Já existem agendamentos de backup: nada foi alterado.': ('Backup schedules already exist: nothing was changed.', 'Ya existen programaciones de copia: no se cambió nada.'),
     'Detalhes em Administração › Sistema › Ambiente e compatibilidade.': (
         'Details in Administration › System › Environment and compatibility.', 'Detalles en Administración › Sistema › Entorno y compatibilidad.'),
     # Hospedagens e bancos
     'Servidor próprio (Linux)': ('Own server (Linux)', 'Servidor propio (Linux)'),
-    'AWS · máquina virtual (EC2 / Lightsail)': ('AWS · virtual machine (EC2 / Lightsail)', 'AWS · máquina virtual (EC2 / Lightsail)'),
+    'AWS · máquina virtual (EC2 / Lightsail / Elastic Beanstalk)': ('AWS · virtual machine (EC2 / Lightsail / Elastic Beanstalk)', 'AWS · máquina virtual (EC2 / Lightsail / Elastic Beanstalk)'),
     'GCP · máquina virtual (Compute Engine)': ('GCP · virtual machine (Compute Engine)', 'GCP · máquina virtual (Compute Engine)'),
     'Azure · máquina virtual': ('Azure · virtual machine', 'Azure · máquina virtual'),
-    'AWS · contêiner (App Runner / ECS)': ('AWS · container (App Runner / ECS)', 'AWS · contenedor (App Runner / ECS)'),
+    'AWS · contêiner (App Runner / ECS / Lambda)': ('AWS · container (App Runner / ECS / Lambda)', 'AWS · contenedor (App Runner / ECS / Lambda)'),
     'GCP · contêiner (Cloud Run)': ('GCP · container (Cloud Run)', 'GCP · contenedor (Cloud Run)'),
     'Azure · contêiner (App Service / Container Apps)': ('Azure · container (App Service / Container Apps)', 'Azure · contenedor (App Service / Container Apps)'),
     'Computador de desenvolvimento': ('Development computer', 'Computadora de desarrollo'),

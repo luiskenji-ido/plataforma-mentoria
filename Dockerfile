@@ -4,8 +4,8 @@
 #
 #   docker build -t mentoria .                                   (MySQL, padrão)
 #   docker build --build-arg BANCO=postgresql -t mentoria .      (acrescenta o driver do PostgreSQL)
-#   docker build --build-arg AGENTES=1 -t mentoria:ec2 .        (navegador Chromium para os agentes OmniTest e prints:
-#                                                                 simulação de máquina virtual, docker-compose.ec2.yml)
+#   docker build --build-arg AGENTES=1 -t mentoria:ec2 .        (Chromium para os agentes OmniTest e prints e Git para o
+#                                                                 Orquestrador: contêiner na EC2, docker-compose.ec2.yml)
 #
 # A imagem leva o programa de backup do banco escolhido (mysqldump/mariadb-dump ou pg_dump): com um volume em BACKUP_DIR
 # o backup pela plataforma funciona também no contêiner.
@@ -47,10 +47,13 @@ RUN apt-get update \
  && groupadd --system --gid 10001 mentoria \
  && useradd --system --uid 10001 --gid mentoria --home-dir /app --shell /usr/sbin/nologin mentoria
 COPY --from=build /opt/venv /opt/venv
-# Agentes no navegador (só com AGENTES=1): Playwright + Chromium numa pasta fixa, legível pelo usuário sem privilégios
+# Agentes (só com AGENTES=1, contêiner na EC2): Playwright + Chromium numa pasta fixa, legível pelo usuário sem
+# privilégios, e o Git para o Agente Orquestrador corrigir o código num clone montado (docker-compose.orquestrador.yml)
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN if [ "$AGENTES" = "1" ]; then \
-      /opt/venv/bin/pip install --no-cache-dir "playwright==${PLAYWRIGHT_VERSAO}" \
+      apt-get update \
+      && apt-get install -y --no-install-recommends git \
+      && /opt/venv/bin/pip install --no-cache-dir "playwright==${PLAYWRIGHT_VERSAO}" \
       && /opt/venv/bin/python -m playwright install --with-deps chromium \
       && rm -rf /var/lib/apt/lists/*; \
     fi
