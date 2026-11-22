@@ -139,7 +139,12 @@ export type DataVolume = z.infer<typeof dataVolumeSchema>;
 export const appVolumeSchema = z.object({
   /** Pasta dentro de um volume de dados (ex.: /data/uploads). */
   hostPath: z.string().trim().regex(/^\/[a-z0-9][a-z0-9/_-]{0,120}$/).refine((p) => !p.includes(".."), "Caminho inválido."),
-  containerPath: z.string().trim().regex(/^\/[A-Za-z0-9][A-Za-z0-9/_.-]{0,120}$/).refine((p) => !p.includes(".."), "Caminho inválido."),
+  // Aceita espaço no meio (ex.: /app/Agent Reports, a pasta dos relatórios dos agentes)
+  containerPath: z
+    .string()
+    .trim()
+    .regex(/^\/[A-Za-z0-9][A-Za-z0-9/_. -]{0,120}$/)
+    .refine((p) => !p.includes("..") && !p.endsWith(" ") && !p.includes("  "), "Caminho inválido."),
 });
 
 export const deploymentConfigSchema = z
@@ -182,6 +187,14 @@ export const deploymentConfigSchema = z
       hostPort: z.number().int().min(1).max(65535),
       healthPath: z.string().trim().regex(/^\/[A-Za-z0-9/_.-]{0,100}$/, "Caminho HTTP que começa com /."),
       restartPolicy: z.enum(["unless-stopped", "always", "on-failure"]),
+      /** Usuário (uid) com que a imagem roda: dono das pastas dos volumes na EC2. */
+      containerUid: z.number().int().min(1).max(65535),
+      /** Imagem com Chromium e Git (--build-arg AGENTES=1) para os agentes OmniTest e o Orquestrador. */
+      agents: z.boolean(),
+      /** Serviço worker (tarefas agendadas: lembretes, avisos e backups). */
+      worker: z.boolean(),
+      /** Migração do banco antes do app (a imagem não migra ao iniciar); vazio = sem passo de migração. */
+      migrateCommand: z.array(z.string().regex(/^[A-Za-z0-9_.:=/-]{1,64}$/)).max(8),
       env: z.array(envVarSchema).max(100),
       volumes: z.array(appVolumeSchema).max(10),
       database: z.object({ enabled: z.boolean(), image: z.string().regex(/^mysql:8\.[0-9]+(\.[0-9]+)?$/, "Use uma imagem oficial mysql:8.x.") }),
@@ -249,7 +262,8 @@ export type DeploymentConfig = z.infer<typeof deploymentConfigSchema>;
 export function defaultDeploymentConfig(region = "sa-east-1"): DeploymentConfig {
   return {
     stackName: "mentoria-dev",
-    instance: { name: "mentoria-app", region, instanceType: "t3.small", architecture: "x86_64", ubuntuVersion: "24.04" },
+    // t3.medium (4 GB): web + worker + MySQL + Chromium dos agentes; sem os agentes, t3.small (2 GB) basta
+    instance: { name: "mentoria-app", region, instanceType: "t3.medium", architecture: "x86_64", ubuntuVersion: "24.04" },
     rootDisk: { type: "gp3", sizeGb: ROOT_DISK_RECOMMENDED_GB, encrypted: true },
     dataVolumes: [{ name: "dados", sizeGb: 20, type: "gp3", mountPath: "/data", deleteOnDestroy: false }],
     network: {
@@ -264,21 +278,30 @@ export function defaultDeploymentConfig(region = "sa-east-1"): DeploymentConfig 
     },
     application: {
       name: "mentoria",
-      dockerfile: "deploy/conteiner/Dockerfile",
+      // Imagem da raiz (branch cloud-native): uid 10001, /healthz e sem migrar ao iniciar
+      dockerfile: "Dockerfile",
       buildContext: ".",
       buildArgs: { BANCO: "mysql" },
       containerPort: 8080,
       hostPort: 80,
-      healthPath: "/",
+      healthPath: "/healthz",
       restartPolicy: "unless-stopped",
+      containerUid: 10001,
+      agents: true,
+      worker: true,
+      migrateCommand: ["flask", "--app", "app", "db", "upgrade"],
       env: [
         { key: "MENTORIA_PRODUCAO", value: "1", secret: false },
-        { key: "HOSPEDAGEM", value: "aws_vm", secret: false },
+        // Contêiner Docker numa EC2: a plataforma libera agentes, worker e backups (ambiente.py)
+        { key: "HOSPEDAGEM", value: "aws_ec2_conteiner", secret: false },
         { key: "DISCO_PERSISTENTE", value: "1", secret: false },
+        { key: "BACKUP_DIR", value: "/dados/backups", secret: false },
       ],
       volumes: [
         { hostPath: "/data/uploads", containerPath: "/app/uploads" },
         { hostPath: "/data/instance", containerPath: "/app/instance" },
+        { hostPath: "/data/backups", containerPath: "/dados/backups" },
+        { hostPath: "/data/agentes", containerPath: "/app/Agent Reports" },
       ],
       database: { enabled: true, image: "mysql:8.4" },
     },

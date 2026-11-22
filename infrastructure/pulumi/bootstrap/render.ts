@@ -33,36 +33,66 @@ export function deviceNameFor(index: number): string {
   return `/dev/sd${String.fromCharCode("f".charCodeAt(0) + index)}`;
 }
 
-/** docker-compose.yml da aplicação (e do MySQL, quando ligado). A imagem vem de ${IMAGE} no /opt/app/.env. */
+const LOGGING = ["    logging:", "      driver: json-file", "      options:", '        max-size: "10m"', '        max-file: "3"'];
+
+/** Entrada de volume do compose, entre aspas (o caminho do contêiner pode ter espaço: /app/Agent Reports). */
+function volumeLine(hostPath: string, containerPath: string): string {
+  return `      - "${safe(hostPath)}:${safe(containerPath, /^\/[A-Za-z0-9][A-Za-z0-9/_. -]*$/)}"`;
+}
+
+/** Imagem, ambiente e volumes comuns a migrar, app e worker (todos usam a mesma imagem). */
+function appBase(config: DeploymentConfig): string[] {
+  const app = config.application;
+  const lines = [
+    "    image: ${IMAGE:?defina IMAGE em /opt/app/.env}",
+    "    env_file:",
+    `      - ${APP_DIR}/app.env`,
+    "    environment:",
+    `      PORT: "${safe(app.containerPort)}"`,
+  ];
+  if (app.volumes.length) {
+    lines.push("    volumes:", ...app.volumes.map((v) => volumeLine(v.hostPath, v.containerPath)));
+  }
+  return lines;
+}
+
+/**
+ * docker-compose.yml da EC2 (contêiner Docker na EC2): migração (uma vez por versão), app (gunicorn), worker (tarefas
+ * agendadas: lembretes, avisos e backups) e MySQL. A imagem vem de ${IMAGE} no /opt/app/.env.
+ */
 export function renderCompose(config: DeploymentConfig): string {
   const app = config.application;
   const firstMount = config.dataVolumes[0]?.mountPath;
   const port = safe(app.containerPort);
   const health = safe(app.healthPath, /^\/[A-Za-z0-9/_.-]*$/);
   const url = `http://127.0.0.1:${port}${health}`;
-  const lines: string[] = [
-    `name: ${safe(app.name)}`,
-    "services:",
-    "  app:",
-    "    image: ${IMAGE:?defina IMAGE em /opt/app/.env}",
-    `    restart: ${safe(app.restartPolicy)}`,
-    "    env_file:",
-    `      - ${APP_DIR}/app.env`,
-    "    environment:",
-    `      PORT: "${port}"`,
-    "    ports:",
-    `      - "${safe(app.hostPort)}:${port}"`,
-  ];
-  if (app.volumes.length) {
-    lines.push("    volumes:");
-    for (const v of app.volumes) {
-      lines.push(`      - ${safe(v.hostPath)}:${safe(v.containerPath)}`);
-    }
-  }
-  if (app.database.enabled) {
-    lines.push("    depends_on:", "      mysql:", "        condition: service_healthy");
+  const migrate = app.migrateCommand.length > 0;
+  const deps = (extra: string[]) => {
+    const d = [...(app.database.enabled ? ["      mysql:", "        condition: service_healthy"] : []), ...extra];
+    return d.length ? ["    depends_on:", ...d] : [];
+  };
+  const afterMigrate = migrate ? ["      migrar:", "        condition: service_completed_successfully"] : [];
+  const lines: string[] = [`name: ${safe(app.name)}`, "services:"];
+  if (migrate) {
+    lines.push(
+      "  migrar:",
+      ...appBase(config),
+      `    command: [${app.migrateCommand.map((c) => `"${safe(c, /^[A-Za-z0-9_.:=/-]+$/)}"`).join(", ")}]`,
+      '    restart: "no"',
+      ...deps([]),
+      ...LOGGING,
+    );
   }
   lines.push(
+    "  app:",
+    ...appBase(config),
+    `    restart: ${safe(app.restartPolicy)}`,
+    "    ports:",
+    `      - "${safe(app.hostPort)}:${port}"`,
+    // O Chromium dos agentes usa a memória compartilhada (/dev/shm); o padrão do Docker (64 MB) derruba o navegador
+    ...(app.agents ? ['    shm_size: "1gb"'] : []),
+    "    stop_grace_period: 40s",
+    ...deps(afterMigrate),
     "    healthcheck:",
     // curl, wget ou python: funciona em imagens slim (a da plataforma tem python)
     `      test: ["CMD-SHELL", "curl -fsS ${url} >/dev/null 2>&1 || wget -qO- ${url} >/dev/null 2>&1 || python3 -c \\"import urllib.request; urllib.request.urlopen('${url}', timeout=4)\\""]`,
@@ -70,12 +100,21 @@ export function renderCompose(config: DeploymentConfig): string {
     "      timeout: 6s",
     "      retries: 3",
     "      start_period: 90s",
-    "    logging:",
-    "      driver: json-file",
-    "      options:",
-    '        max-size: "10m"',
-    '        max-file: "3"',
+    ...LOGGING,
   );
+  if (app.worker) {
+    lines.push(
+      "  worker:",
+      ...appBase(config),
+      '    command: ["python", "tarefas_agendadas.py", "--continuo"]',
+      `    restart: ${safe(app.restartPolicy)}`,
+      "    stop_grace_period: 60s",
+      ...deps(afterMigrate),
+      "    healthcheck:",
+      "      disable: true",
+      ...LOGGING,
+    );
+  }
   if (app.database.enabled && firstMount) {
     lines.push(
       "  mysql:",
@@ -91,11 +130,7 @@ export function renderCompose(config: DeploymentConfig): string {
       "      timeout: 5s",
       "      retries: 12",
       "      start_period: 60s",
-      "    logging:",
-      "      driver: json-file",
-      "      options:",
-      '        max-size: "10m"',
-      '        max-file: "3"',
+      ...LOGGING,
     );
   }
   return `${lines.join("\n")}\n`;
@@ -195,6 +230,8 @@ export function renderUserData(input: BootstrapInput): string {
     .map((v) => `mount_volume ${safe(v.volumeId, /^vol-[0-9a-f]+$/)} ${safe(v.mountPath)} ${safe(v.deviceName)}`)
     .join("\n");
   const appDirs = config.application.volumes.map((v) => safe(v.hostPath));
+  // As pastas dos volumes pertencem ao usuário da imagem (10001 na imagem da raiz), senão o app não grava nelas
+  const uid = safe(config.application.containerUid);
   const firstMount = config.dataVolumes[0]?.mountPath;
   if (withDatabase && firstMount) {
     appDirs.push(`${safe(firstMount)}/mysql`);
@@ -253,7 +290,7 @@ ${mountLines || "true"}
 echo "[bootstrap] preparando ${APP_DIR}"
 mkdir -p ${APP_DIR} /var/lib/app-bootstrap
 ${appDirs.map((d) => `mkdir -p ${d}`).join("\n")}
-${config.application.volumes.map((v) => `chown -R 1000:1000 ${safe(v.hostPath)}`).join("\n")}
+${config.application.volumes.map((v) => `chown -R ${uid}:${uid} ${safe(v.hostPath)}`).join("\n")}
 ${heredoc(`${APP_DIR}/docker-compose.yml`, renderCompose(config), "644")}${heredoc(`${APP_DIR}/write_env.py`, WRITE_ENV_PY, "644")}${heredoc(
     `${APP_DIR}/deploy.sh`,
     renderDeployScript(input.region, input.ssmPrefix, withDatabase),

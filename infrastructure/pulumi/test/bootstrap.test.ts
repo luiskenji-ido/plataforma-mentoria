@@ -40,10 +40,32 @@ describe("docker compose da EC2", () => {
   const compose = renderCompose(config);
   it("publica a porta, monta os volumes e tem health check", () => {
     expect(compose).toContain('- "80:8080"');
-    expect(compose).toContain("- /data/uploads:/app/uploads");
+    expect(compose).toContain('- "/data/uploads:/app/uploads"');
     expect(compose).toContain("healthcheck:");
-    expect(compose).toContain("http://127.0.0.1:8080/");
+    expect(compose).toContain("http://127.0.0.1:8080/healthz");
     expect(compose).toContain("restart: unless-stopped");
+  });
+  it("contêiner na EC2: migração antes, worker das tarefas e /dev/shm para o Chromium dos agentes", () => {
+    const servicos = compose.split("\n").filter((l) => /^ {2}[a-z]+:$/.test(l)).map((l) => l.trim());
+    expect(servicos).toEqual(["migrar:", "app:", "worker:", "mysql:"]);
+    expect(compose).toContain('command: ["flask", "--app", "app", "db", "upgrade"]');
+    expect(compose).toContain('command: ["python", "tarefas_agendadas.py", "--continuo"]');
+    expect(compose).toContain("condition: service_completed_successfully");
+    expect(compose).toContain('shm_size: "1gb"');
+    // Relatórios dos agentes e backups no EBS (caminho com espaço fica entre aspas)
+    expect(compose).toContain('- "/data/agentes:/app/Agent Reports"');
+    expect(compose).toContain('- "/data/backups:/dados/backups"');
+  });
+  it("sem agentes nem worker: só o app, sem /dev/shm extra", () => {
+    const simples = renderCompose({ ...config, application: { ...config.application, agents: false, worker: false, migrateCommand: [] } });
+    expect(simples).not.toContain("worker:");
+    expect(simples).not.toContain("migrar:");
+    expect(simples).not.toContain("shm_size");
+  });
+  it("as pastas dos volumes ficam com o usuário da imagem (10001)", () => {
+    const script = renderUserData(input);
+    expect(script).toContain("chown -R 10001:10001 /data/agentes");
+    expect(script).not.toContain("1000:1000");
   });
   it("sobe o MySQL com dados no volume e o app depende dele saudável", () => {
     expect(compose).toContain("image: mysql:8.4");

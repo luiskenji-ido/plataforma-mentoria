@@ -44,6 +44,10 @@ export class DockerImages {
     for (const [k, v] of Object.entries(app.buildArgs)) {
       args.push("--build-arg", `${k}=${v}`);
     }
+    // Agentes ligados: imagem com Chromium (OmniTest) e Git (Orquestrador), o que o Dockerfile da raiz faz com AGENTES=1
+    if (app.agents && !("AGENTES" in app.buildArgs)) {
+      args.push("--build-arg", "AGENTES=1");
+    }
     args.push("--label", `org.opencontainers.image.title=${app.name}`, context);
     return args;
   }

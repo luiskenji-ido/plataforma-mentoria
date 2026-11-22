@@ -78,6 +78,23 @@ export function DockerAppPage(_props: PageProps) {
                 <option value="on-failure">on-failure</option>
               </Select>
             </Field>
+            <Field label="Usuário da imagem (uid)" htmlFor="uid" error={issues["application.containerUid"]} help="Dono das pastas dos volumes na EC2 (10001 na imagem da raiz).">
+              <Input id="uid" type="number" value={app.containerUid} onChange={(e) => setApp({ containerUid: Number(e.target.value) })} />
+            </Field>
+          </div>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <Switch
+              checked={app.agents}
+              onChange={(v) => setApp({ agents: v })}
+              label="Agentes na EC2 (Chromium e Git na imagem)"
+              description="Liga os agentes OmniTest, os prints dos agentes e o Orquestrador. A imagem fica maior e o conjunto pede 4 GB de memória (t3.medium)."
+            />
+            <Switch
+              checked={app.worker}
+              onChange={(v) => setApp({ worker: v })}
+              label="Worker das tarefas agendadas"
+              description="Lembretes, avisos e backups agendados (python tarefas_agendadas.py --continuo) num contêiner próprio."
+            />
             <Field label="Argumentos do build (CHAVE=valor, um por linha)" htmlFor="bargs" error={issues["application.buildArgs"]}>
               <textarea
                 id="bargs"

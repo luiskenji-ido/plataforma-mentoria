@@ -146,7 +146,7 @@ describe("provisionamento", () => {
       "run:status",
       "run:deploy",
     ]);
-    expect(d.http).toHaveBeenCalledWith("http://203.0.113.7/");
+    expect(d.http).toHaveBeenCalledWith("http://203.0.113.7/healthz");
     expect(summary.steps.every((st) => st.status === "done")).toBe(true);
     // A aprovação vale para uma execução só
     await expect(wf.provision(s, { configHash: configHash(s.config, 0), confirmStackName: "mentoria-test", acceptCosts: true })).rejects.toThrow(/prévia/);
