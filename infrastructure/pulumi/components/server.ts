@@ -1,10 +1,10 @@
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
-import type { DeploymentConfig } from "@infra/shared";
+import { describeOs, type DeploymentConfig } from "@infra/shared";
 import { deviceNameFor, renderUserData } from "../bootstrap/render";
 
 /**
- * EC2 Ubuntu + volumes EBS de dados. Os volumes de dados ficam fora da instância: trocar a instância (outro tipo
+ * EC2 (AMI escolhida no painel e conferida na AWS antes do Pulumi) + volumes EBS de dados. Os volumes de dados ficam fora da instância: trocar a instância (outro tipo
  * ou outra AMI) não apaga os dados. Por padrão eles também sobrevivem ao destroy (retainOnDelete).
  */
 export class AppServer extends pulumi.ComponentResource {
@@ -30,7 +30,7 @@ export class AppServer extends pulumi.ComponentResource {
     const { config, tags } = args;
     const child = { parent: this };
     if (!config.instance.amiId) {
-      throw new Error("A AMI do Ubuntu não foi resolvida: atualize a configuração da EC2 no painel.");
+      throw new Error("Nenhuma AMI escolhida: selecione o sistema e a AMI na tela Configuração da EC2 do painel.");
     }
 
     const volumes = config.dataVolumes.map(
@@ -74,7 +74,7 @@ export class AppServer extends pulumi.ComponentResource {
       userData,
       userDataReplaceOnChange: false,
       monitoring: false,
-      tags: { ...tags, Name: config.instance.name, Ubuntu: config.instance.ubuntuVersion },
+      tags: { ...tags, Name: config.instance.name, OS: describeOs(config.instance).slice(0, 255) },
     }, child);
 
     volumes.forEach((volume, i) => {

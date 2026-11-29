@@ -91,19 +91,92 @@ Modo "produção" local (painel já compilado, tudo na porta 3000): `npm start`.
 - **Credenciais temporárias:** Access Key + Secret + Session Token. Ficam **só na memória da API**.
 
 **Testar conexão com a AWS** chama `sts:GetCallerIdentity` e mostra conta, identidade e região. A conta **root** é
-recusada.
+recusada. Na tela Configuração da EC2, o cartão **Conexão com a AWS › Testar conexão** confere, na região da EC2,
+cada leitura que o painel usa (STS, `DescribeRegions`, `DescribeImages`, `DescribeInstanceTypes`,
+`DescribeAvailabilityZones`) e mostra qual falhou e por quê (falta de permissão no IAM × bloqueio por SCP da
+organização × credencial expirada).
 
 Permissões mínimas do usuário/papel que provisiona: EC2 (VPC, sub-redes, IGW, rotas, SG, instâncias, volumes),
 IAM (criar o papel e o instance profile da EC2 e `iam:PassRole` para ele), ECR, SSM (parâmetros e Run Command),
 CloudWatch (leitura de métricas), Pricing (leitura) e STS.
 
+Só para **descobrir e conferir AMIs** (leitura, sem custo), a política mínima é:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PainelDescobertaDeAmis",
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity",
+        "ec2:DescribeRegions",
+        "ec2:DescribeImages",
+        "ec2:DescribeInstanceTypes",
+        "ec2:DescribeAvailabilityZones"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+> Uma **SCP** (Service Control Policy) da organização pode negar essas ações em regiões inteiras mesmo com o IAM
+> liberando `*`. O painel detecta isso (`explicit deny in a service control policy`), marca a região como
+> **sem acesso** no seletor e diz quais regiões estão liberadas. Liberar uma região é com o administrador da
+> organização; o painel nunca altera IAM nem SCP.
+
 ## 5. Escolher a EC2 (Configuração da EC2)
 
-Região, nome, tipo (lista da API EC2 com vCPU, memória e arquitetura), **Ubuntu Server LTS** (22.04/24.04/26.04 —
-só as que a Canonical publica na região) e disco raiz (gp3 cifrado por padrão, mínimo 8 GiB, recomendado 20).
-A AMI é resolvida na hora pelos parâmetros públicos da Canonical no SSM
-(`/aws/service/canonical/ubuntu/server/<versão>/stable/current/<arch>/hvm/ebs-gp3/ami-id`) e conferida
-(dona `099720109477`). Nenhum ID de AMI é fixo no código.
+Região (as habilitadas na conta, via `DescribeRegions`, com as **sem acesso** marcadas), nome, tipo (lista da API
+EC2 com vCPU, memória, arquitetura, modos de boot e ENA), **sistema operacional e AMI** e disco raiz (gp3 cifrado
+por padrão, mínimo 8 GiB, recomendado 20). Nenhum ID de AMI é fixo no código.
+
+### Sistema operacional e AMI
+
+A AWS não tem um catálogo único de "todas as AMIs utilizáveis". O painel consulta `ec2:DescribeImages` **na região
+escolhida** e separa três origens:
+
+| Origem | Como é consultada | Observação |
+|---|---|---|
+| **Oficial** | `Owners = [conta do publicador]` + filtro de nome só para extrair a versão | A AWS garante a dona; o nome **nunca** decide se a imagem é oficial |
+| **Da sua conta** | `Owners = ["self"]` | Aparece em "AMIs próprias / compartilhadas" |
+| **Compartilhada** | `ExecutableUsers = ["self"]`, `is-public = false`, de outra conta | Idem |
+| Pública de terceiro | Só na busca por ID | Marcada como não verificada e **bloqueada** no provisionamento |
+
+Publicadores oficiais (partição `aws`): Canonical `099720109477` (Ubuntu), Amazon `137112412989`
+(Amazon Linux 2023), Debian `136693071363`, Red Hat `309956199498` (RHEL, imagens *Hourly2*), SUSE `013907871322`
+(SLES) e Amazon `801119661308` (Windows Server). Só entram imagens `available`, EBS e HVM; por padrão, as 3 builds
+mais novas de cada versão (chave **Todas as builds** para ver o resto). A lista fica em cache por 10 minutos na API;
+**Atualizar** busca de novo na AWS. A busca aceita nome ou ID (um ID fora da lista é procurado direto na AWS).
+
+Ao escolher uma AMI, a arquitetura da configuração acompanha a da imagem e a API confere
+(`POST /api/aws/images/validate`): a AMI existe e está acessível na região, está `available`, e combina com o tipo
+de instância (arquitetura, virtualização, modo de boot UEFI/BIOS, ENA) e com o disco raiz (não pode ser menor que
+o snapshot da AMI). Combinações incompatíveis aparecem na tabela com o motivo e **bloqueiam a prévia e o
+provisionamento**.
+
+**Deploy automático:** o bootstrap (cloud-init com apt, snap, agente SSM e Docker) é do **Ubuntu**. As outras
+famílias oficiais podem ser listadas e conferidas, mas o provisionamento com deploy é recusado com a explicação;
+AMIs próprias/compartilhadas são aceitas com um aviso (precisam ser de base Ubuntu com cloud-init e agente SSM).
+
+Rotas da API local (todas só leem a AWS; nenhuma cria recursos):
+
+| Rota | Para quê |
+|---|---|
+| `GET /api/aws/connection` | Conta, identidade e região da conexão (nunca chaves) |
+| `POST /api/aws/connection/test` `{ region }` | Testa STS e as leituras de EC2 na região |
+| `GET /api/aws/regions?probe=1&refresh=1` | Regiões habilitadas e se cada uma está acessível |
+| `GET /api/aws/instance-types?region=&architecture=` | Tipos oferecidos no painel, com arquitetura, boot e ENA |
+| `GET /api/aws/operating-systems?region=&architecture=` | Sistemas com imagens de fato disponíveis |
+| `GET /api/aws/images?region=&os=&architecture=&search=&all=1&refresh=1` | AMIs de um sistema (`os`: ubuntu, amazon-linux, debian, rhel, suse, windows, custom) |
+| `GET /api/aws/images/:amiId?region=` | Uma AMI pelo ID (404 com mensagem se não existir/não estiver acessível) |
+| `POST /api/aws/images/validate` `{ region, amiId, instanceType, rootDiskGb }` | Compatibilidade AMI × tipo × disco |
+
+Erros da AWS chegam ao painel como mensagens acionáveis (SCP, permissão do IAM, credencial expirada, AMI não
+encontrada, região inválida, limite de requisições, tempo esgotado) e o log da API guarda o código e o request ID da
+AWS, sem credenciais. As chamadas têm repetição com espera exponencial e tempo máximo de 30 s.
 
 **Arquitetura:** a imagem é gerada para a arquitetura escolhida (`linux/amd64` ou `linux/arm64`). x86_64 (t3/t3a) é o
 padrão; arm64 (t4g) é mais barato, mas o build usa emulação e todas as dependências precisam ter versão arm64.
@@ -120,10 +193,11 @@ padrão; arm64 (t4g) é mais barato, mas o build usa emulação e todas as depen
 
 ## 7. Provisionar (Prévia → Provisionamento)
 
-1. **Prévia da infraestrutura**: `pulumi preview` + resumo (região, tipo, Ubuntu, discos, rede, portas, imagem),
-   lista de recursos e **estimativa de custo**.
+1. **Prévia da infraestrutura**: confere a AMI e o tipo de instância na AWS (conta, região, existência,
+   disponibilidade e compatibilidade) **antes** do `pulumi preview` + resumo (região, tipo, sistema/AMI, discos,
+   rede, portas, imagem), lista de recursos e **estimativa de custo**.
 2. **Provisionar infraestrutura**: digite o nome do stack e confirme os custos. Passos ao vivo (SSE):
-   credenciais → configuração → segredos → **build da imagem** (antes de criar qualquer recurso) → `pulumi up`
+   credenciais → configuração → **AMI conferida de novo na AWS** → segredos → **build da imagem** (antes de criar qualquer recurso) → `pulumi up`
    (VPC, sub-rede, SG, IAM, ECR, SSM, EBS, EC2) → push ao ECR (tag imutável `AAAAMMDD-HHMMSS-<commit>`) → registro
    da versão no SSM → espera o Systems Manager → espera o cloud-init (Docker instalado) → `deploy.sh` pelo Run
    Command → verificação HTTP de saúde.
@@ -158,6 +232,10 @@ verificações. Logs do app e do bootstrap por comandos **fixos** (não há exec
 |---|---|
 | "Defina a senha do estado do Pulumi" | Configurações › senha (ou `PULUMI_CONFIG_PASSPHRASE`). Guarde-a: sem ela o stack não pode ser alterado. |
 | Credenciais expiradas / SSO | Reconecte em Credenciais AWS (Entrar com SSO). |
+| "A política da organização da AWS (SCP) bloqueia …" | A região está bloqueada para a conta. Escolha uma região sem a marca "sem acesso" (Testar conexão mostra quais) ou peça a liberação ao administrador da organização. |
+| "As credenciais da AWS não têm permissão para ec2:DescribeImages" | Falta a permissão no IAM: veja a política mínima na seção 4. |
+| "A AMI … não foi encontrada na região" | A AMI é de outra região, foi removida ou não está compartilhada com a conta. Clique em **Atualizar** na lista de AMIs e escolha de novo. |
+| "A AMI usa arquitetura ARM64, mas o tipo … só suporta x86_64" | Troque o tipo (t4g/m7g/c7g para ARM64; t3/t3a/m6i para x86_64) ou a AMI. |
 | "O Docker não está rodando" | Abra o Docker Desktop e espere "Engine running". |
 | Instância não aparece no Systems Manager | Espere alguns minutos; confira IP público e rota para o Internet Gateway. |
 | Bootstrap não termina | Instâncias › Log do bootstrap (`/var/log/app-bootstrap.log`). |

@@ -3,6 +3,7 @@
  * Toda entrada externa passa por estes schemas antes de chegar à AWS ou ao Pulumi.
  */
 import { z } from "zod";
+import { IMAGE_SOURCES, OS_FAMILIES, OS_FAMILY_LABELS } from "./images";
 
 // ---------------------------------------------------------------- regiões
 export const AWS_REGIONS = [
@@ -19,9 +20,16 @@ export const AWS_REGIONS = [
   { code: "ap-northeast-1", name: "Ásia-Pacífico (Tóquio)" },
   { code: "ap-south-1", name: "Ásia-Pacífico (Mumbai)" },
 ] as const;
-export const regionSchema = z.enum(AWS_REGIONS.map((r) => r.code) as [string, ...string[]], {
-  error: "Região não suportada pelo painel.",
-});
+/** Nome legível; regiões fora da lista (vindas do DescribeRegions) aparecem pelo código. */
+export const regionName = (code: string) => AWS_REGIONS.find((r) => r.code === code)?.name ?? code;
+/**
+ * Qualquer região comercial da AWS (a lista real e o acesso vêm do DescribeRegions da conta).
+ * GovCloud e China ficam de fora: as contas dos publicadores oficiais de AMIs são outras nessas partições.
+ */
+export const regionSchema = z
+  .string()
+  .trim()
+  .regex(/^(us|eu|ap|sa|ca|me|af|il|mx)-[a-z]+-\d{1,2}$/, "Região inválida (ex.: us-east-2).");
 
 // ---------------------------------------------------------------- utilitários
 const CIDR = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\/(\d|[12]\d|3[0-2])$/;
@@ -81,7 +89,7 @@ export interface AwsConnectionStatus {
 }
 
 // ---------------------------------------------------------------- configuração da implantação
-export const UBUNTU_VERSIONS = ["22.04", "24.04", "26.04"] as const;
+export const amiIdSchema = z.string().trim().regex(/^ami-[0-9a-f]{8,17}$/, "ID de AMI inválido (ex.: ami-0123456789abcdef0).");
 export const ARCHITECTURES = ["x86_64", "arm64"] as const;
 export const ROOT_VOLUME_TYPES = ["gp3", "gp2"] as const;
 export const DATA_VOLUME_TYPES = ["gp3", "gp2", "st1", "sc1"] as const;
@@ -155,10 +163,21 @@ export const deploymentConfigSchema = z
       region: regionSchema,
       instanceType: z.string().trim().regex(/^[a-z][a-z0-9-]*\.[a-z0-9]+$/, "Tipo de instância inválido (ex.: t3.small)."),
       architecture: z.enum(ARCHITECTURES),
-      ubuntuVersion: z.enum(UBUNTU_VERSIONS),
-      /** AMI oficial da Canonical resolvida pela API para a região e a arquitetura (nunca digitada à mão). */
-      amiId: z.string().regex(/^ami-[0-9a-f]{8,17}$/).optional(),
+      /** Legado (configurações antigas só com Ubuntu). Com uma AMI do Ubuntu escolhida, acompanha image.osVersion. */
+      ubuntuVersion: z.string().regex(/^\d{2}\.\d{2}$/, "Versão do Ubuntu inválida (ex.: 24.04).").optional(),
+      /** AMI escolhida na lista descoberta na AWS para a região (conferida de novo antes da prévia e do provisionamento). */
+      amiId: amiIdSchema.optional(),
       amiName: z.string().max(200).optional(),
+      /** De onde veio a AMI escolhida (para o resumo, as tags e as regras de deploy). */
+      image: z
+        .object({
+          source: z.enum(IMAGE_SOURCES),
+          osFamily: z.enum(OS_FAMILIES),
+          osVersion: z.string().max(40).regex(/^[A-Za-z0-9 ._-]*$/).optional(),
+          ownerId: z.string().regex(/^\d{12}$/).optional(),
+          platform: z.enum(["linux", "windows"]).default("linux"),
+        })
+        .optional(),
     }),
     rootDisk: z.object({
       type: z.enum(ROOT_VOLUME_TYPES),
@@ -258,6 +277,16 @@ export const deploymentConfigSchema = z
   });
 export type DeploymentConfig = z.infer<typeof deploymentConfigSchema>;
 
+/** Sistema operacional da configuração em texto (resumo da prévia, tags e telas). */
+export function describeOs(instance: DeploymentConfig["instance"]): string {
+  const img = instance.image;
+  if (img) {
+    const base = img.osFamily === "custom" ? "AMI personalizada" : `${OS_FAMILY_LABELS[img.osFamily]}${img.osVersion ? ` ${img.osVersion}` : ""}`;
+    return img.source === "official" ? base : `${base} (${img.source === "owned" ? "da sua conta" : img.source === "shared" ? "compartilhada" : "pública"})`;
+  }
+  return instance.ubuntuVersion ? `Ubuntu Server ${instance.ubuntuVersion} LTS` : "Sistema não escolhido";
+}
+
 /** Configuração inicial pensada para a plataforma Mentoria (contêiner Flask na porta 8080 + MySQL). */
 export function defaultDeploymentConfig(region = "sa-east-1"): DeploymentConfig {
   return {
@@ -344,7 +373,7 @@ export interface PreviewResult {
   summary: {
     region: string;
     instanceType: string;
-    ubuntu: string;
+    os: string;
     amiId?: string;
     rootDisk: string;
     dataVolumes: string[];

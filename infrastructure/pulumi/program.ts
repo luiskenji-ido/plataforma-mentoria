@@ -6,7 +6,7 @@
  */
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
-import type { DeploymentConfig } from "@infra/shared";
+import { describeOs, type DeploymentConfig } from "@infra/shared";
 import { AppParameters, ssmPrefixFor, type AppSecrets } from "./components/appConfig";
 import { InstanceIdentity } from "./components/iam";
 import { AppNetwork, AppSecurityGroup } from "./components/network";
@@ -85,7 +85,8 @@ export function createProgram(config: DeploymentConfig) {
       subnetId: network.subnetId,
       securityGroupId: securityGroup.id,
       dataVolumeIds: pulumi.all(server.volumeIds),
-      ubuntuVersion: config.instance.ubuntuVersion,
+      ubuntuVersion: config.instance.ubuntuVersion ?? "",
+      os: describeOs(config.instance),
       amiId: config.instance.amiId ?? "",
     };
   };

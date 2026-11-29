@@ -97,11 +97,18 @@ export class AwsSession {
   }
 
   /** Para os clientes do SDK: região + provedor de credenciais (com renovação automática no caso de SSO). */
-  clientConfig(region?: string): { region: string; credentials: AwsCredentialIdentityProvider; maxAttempts: number } {
+  clientConfig(region?: string): {
+    region: string;
+    credentials: AwsCredentialIdentityProvider;
+    maxAttempts: number;
+    requestHandler: { connectionTimeout: number; requestTimeout: number };
+  } {
     if (!this.provider || !this.input) {
       throw new NotConnectedError();
     }
-    return { region: region ?? this.input.region, credentials: this.provider, maxAttempts: 4 };
+    // Repetição com espera exponencial (modo padrão do SDK) para falhas transitórias e limites de requisição;
+    // tempo máximo por chamada para a tela não ficar presa quando a AWS não responde
+    return { region: region ?? this.input.region, credentials: this.provider, maxAttempts: 4, requestHandler: { connectionTimeout: 5_000, requestTimeout: 30_000 } };
   }
 
   /**

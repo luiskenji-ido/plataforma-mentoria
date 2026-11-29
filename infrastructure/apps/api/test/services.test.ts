@@ -1,10 +1,6 @@
-/** Preços, saúde, Docker, catálogo de AMIs, detecção do projeto e rotas de configuração (segredos). */
-import { DescribeImagesCommand, EC2Client } from "@aws-sdk/client-ec2";
-import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
-import { mockClient } from "aws-sdk-client-mock";
-import { afterEach, describe, expect, it, vi } from "vitest";
+/** Preços, saúde, Docker, detecção do projeto e rotas de configuração (segredos). */
+import { describe, expect, it, vi } from "vitest";
 import { defaultDeploymentConfig } from "@infra/shared";
-import { AwsCatalog, CANONICAL_OWNER_ID, ubuntuParameterNames } from "../src/aws/catalog";
 import { parseStatusOutput } from "../src/aws/operations";
 import { estimateCost, HOURS_PER_MONTH } from "../src/aws/pricing";
 import { DockerImages, immutableTag, platformFor } from "../src/deployment/docker";
@@ -13,36 +9,6 @@ import { splitSecrets } from "../src/services/configStore";
 import { insideRepo, parseDockerfile } from "../src/services/project";
 import type { AppContext } from "../src/context";
 import { HEADERS, fakeSession, makeApp, readyConfig } from "./helpers";
-
-const ec2 = mockClient(EC2Client);
-const ssm = mockClient(SSMClient);
-afterEach(() => {
-  ec2.reset();
-  ssm.reset();
-});
-const session = { clientConfig: () => ({ region: "sa-east-1", credentials: async () => ({ accessKeyId: "a", secretAccessKey: "b" }), maxAttempts: 1 }) } as unknown as AppContext["session"];
-
-describe("AMI oficial do Ubuntu", () => {
-  it("resolve pelo parâmetro público da Canonical e confere a dona", async () => {
-    ssm.on(GetParameterCommand, { Name: ubuntuParameterNames("24.04", "x86_64")[0] }).resolves({ Parameter: { Value: "ami-0aaaaaaaaaaaaaaaa" } });
-    ec2.on(DescribeImagesCommand).resolves({ Images: [{ ImageId: "ami-0aaaaaaaaaaaaaaaa", OwnerId: CANONICAL_OWNER_ID, State: "available", Name: "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-20261101" }] });
-    const img = await new AwsCatalog(session).resolveUbuntu("sa-east-1", "24.04", "x86_64");
-    expect(img).toMatchObject({ amiId: "ami-0aaaaaaaaaaaaaaaa", version: "24.04" });
-  });
-
-  it("recusa imagem que não é da Canonical", async () => {
-    ssm.on(GetParameterCommand).resolves({ Parameter: { Value: "ami-0bbbbbbbbbbbbbbbb" } });
-    ec2.on(DescribeImagesCommand).resolves({ Images: [{ ImageId: "ami-0bbbbbbbbbbbbbbbb", OwnerId: "999999999999", State: "available" }] });
-    await expect(new AwsCatalog(session).resolveUbuntu("sa-east-1", "24.04", "x86_64")).rejects.toThrow(/não é uma imagem oficial/);
-  });
-
-  it("versão sem imagem na região: null (tenta gp3 e gp2)", async () => {
-    ssm.on(GetParameterCommand).rejects(Object.assign(new Error("not found"), { name: "ParameterNotFound" }));
-    expect(await new AwsCatalog(session).resolveUbuntu("sa-east-1", "26.04", "arm64")).toBeNull();
-    expect(ssm.commandCalls(GetParameterCommand)).toHaveLength(2);
-    expect(ubuntuParameterNames("22.04", "arm64")[1]).toBe("/aws/service/canonical/ubuntu/server/22.04/stable/current/arm64/hvm/ebs-gp2/ami-id");
-  });
-});
 
 describe("custos", () => {
   it("soma EC2, EBS, IPv4 e ECR e marca o que cobra com a EC2 parada", async () => {

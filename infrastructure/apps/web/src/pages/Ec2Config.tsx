@@ -1,13 +1,13 @@
-import { RefreshCw } from "lucide-react";
-import { useEffect } from "react";
-import { AWS_REGIONS, ROOT_DISK_MIN_GB, ROOT_DISK_RECOMMENDED_GB, type CostEstimate } from "@infra/shared";
+import { ROOT_DISK_MIN_GB, ROOT_DISK_RECOMMENDED_GB, type AmiSummary, type CostEstimate } from "@infra/shared";
 import type { PageProps } from "../App";
+import { AmiPicker } from "../components/AmiPicker";
+import { AwsConnectionCard } from "../components/AwsConnectionCard";
 import { SaveBar } from "../components/SaveBar";
-import { Alert, Button, Card, Field, Input, PageHeader, Select, Switch } from "../components/ui";
+import { Alert, Card, Field, Input, PageHeader, Select, Switch } from "../components/ui";
 import { useAsync } from "../hooks/useAsync";
 import { useConfig } from "../hooks/useConfig";
 import { get } from "../services/api";
-import type { InstanceTypeInfo, UbuntuImage } from "../services/types";
+import type { InstanceTypeInfo, RegionsResponse } from "../services/types";
 
 export function CostCard({ connected, refreshKey }: { connected: boolean; refreshKey: unknown }) {
   const cost = useAsync(() => get<CostEstimate>("/api/costs"), [refreshKey], connected);
@@ -61,41 +61,54 @@ export function CostTable({ cost }: { cost: CostEstimate }) {
   );
 }
 
-export function Ec2ConfigPage({ aws }: PageProps) {
+export function Ec2ConfigPage({ aws, go }: PageProps) {
   const { draft, update, issues, saved } = useConfig();
   const region = draft?.instance.region ?? "sa-east-1";
   const arch = draft?.instance.architecture ?? "x86_64";
   const connected = Boolean(aws?.connected);
   const types = useAsync(() => get<{ instanceTypes: InstanceTypeInfo[] }>(`/api/aws/instance-types?region=${region}`), [region, connected], connected);
-  const images = useAsync(() => get<{ images: UbuntuImage[] }>(`/api/aws/ubuntu?region=${region}&architecture=${arch}`), [region, arch, connected], connected);
   const zones = useAsync(() => get<{ zones: string[] }>(`/api/aws/zones?region=${region}`), [region, connected], connected);
-
-  // Ao trocar região/arquitetura/versão, a AMI vem da lista oficial resolvida para essa combinação
-  useEffect(() => {
-    if (!draft || !images.data) return;
-    const img = images.data.images.find((i) => i.version === draft.instance.ubuntuVersion);
-    if (img && img.amiId !== draft.instance.amiId) {
-      update((c) => ({ ...c, instance: { ...c.instance, amiId: img.amiId, amiName: img.name } }));
-    }
-    if (!img && draft.instance.amiId) {
-      update((c) => ({ ...c, instance: { ...c.instance, amiId: undefined, amiName: undefined } }));
-    }
-  }, [images.data, draft?.instance.ubuntuVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Conectado: regiões habilitadas na conta e se cada uma está acessível (SCP da organização pode bloquear)
+  const regions = useAsync(() => get<RegionsResponse>(`/api/aws/regions${connected ? "?probe=1" : ""}`), [connected]);
 
   if (!draft) return null;
   const selectedType = types.data?.instanceTypes.find((t) => t.type === draft.instance.instanceType);
   const archMismatch = selectedType && !selectedType.architectures.includes(arch);
+  const regionInfo = regions.data?.regions.find((r) => r.code === region);
+  const regionList = regions.data?.regions ?? [];
+
+  /** A AMI escolhida define a arquitetura (a imagem Docker é gerada para ela) e as informações do sistema. */
+  function selectImage(img: AmiSummary) {
+    update((c) => ({
+      ...c,
+      instance: {
+        ...c.instance,
+        amiId: img.imageId,
+        amiName: img.name.slice(0, 200),
+        architecture: img.architecture === "arm64" ? "arm64" : "x86_64",
+        ubuntuVersion: img.osFamily === "ubuntu" && img.osVersion && /^\d{2}\.\d{2}$/.test(img.osVersion) ? img.osVersion : c.instance.ubuntuVersion,
+        image: { source: img.source, osFamily: img.osFamily, osVersion: img.osVersion, ownerId: img.ownerId, platform: img.platform },
+      },
+    }));
+  }
 
   return (
     <>
-      <PageHeader title="Configuração da EC2" description="Região, tipo de instância, Ubuntu e disco principal. Nada é criado ao salvar." />
+      <PageHeader title="Configuração da EC2" description="Região, tipo de instância, sistema operacional (AMI) e disco principal. Nada é criado ao salvar." />
       {!connected && (
         <div className="mb-4">
-          <Alert tone="warning">Conecte-se à AWS para listar os tipos de instância, as versões do Ubuntu e as zonas da região.</Alert>
+          <Alert tone="warning">Conecte-se à AWS para listar as regiões da conta, os tipos de instância, as AMIs e as zonas da região.</Alert>
+        </div>
+      )}
+      {regionInfo?.accessible === false && (
+        <div className="mb-4">
+          <Alert tone="error" title={`A conta não tem acesso a ${region}`}>
+            {regionInfo.reason} Regiões acessíveis: {regionList.filter((r) => r.accessible).map((r) => r.code).join(", ") || "nenhuma encontrada"}.
+          </Alert>
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Card title="Instância">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Nome da instância" htmlFor="nome" error={issues["instance.name"]} help="Aparece no console da AWS (tag Name).">
@@ -110,18 +123,21 @@ export function Ec2ConfigPage({ aws }: PageProps) {
                   value={region}
                   onChange={(e) => {
                     const r = e.target.value;
+                    // AMIs são regionais: o ID de uma região não existe em outra
                     update((c) => ({ ...c, instance: { ...c.instance, region: r, amiId: undefined, amiName: undefined }, network: { ...c.network, availabilityZone: `${r}a`, existingVpcId: undefined, existingSubnetId: undefined } }));
                   }}
                 >
-                  {AWS_REGIONS.map((r) => (
+                  {!regionList.some((r) => r.code === region) && <option value={region}>{region}</option>}
+                  {regionList.map((r) => (
                     <option key={r.code} value={r.code}>
-                      {r.name} — {r.code}
+                      {r.name === r.code ? r.code : `${r.name} — ${r.code}`}
+                      {r.accessible === false ? " — sem acesso" : ""}
                     </option>
                   ))}
                 </Select>
               </Field>
               <Field label="Arquitetura" htmlFor="arch" help="A imagem Docker precisa ser da mesma arquitetura (o painel gera para a escolhida).">
-                <Select id="arch" value={arch} onChange={(e) => update((c) => ({ ...c, instance: { ...c.instance, architecture: e.target.value as "x86_64" | "arm64", amiId: undefined } }))}>
+                <Select id="arch" value={arch} onChange={(e) => update((c) => ({ ...c, instance: { ...c.instance, architecture: e.target.value as "x86_64" | "arm64", amiId: undefined, amiName: undefined } }))}>
                   <option value="x86_64">x86_64 (Intel/AMD) — recomendado</option>
                   <option value="arm64">arm64 (Graviton) — mais barato, build mais lento</option>
                 </Select>
@@ -160,27 +176,20 @@ export function Ec2ConfigPage({ aws }: PageProps) {
               </div>
             )}
           </Card>
-          <Card title="Sistema operacional" description="Só imagens oficiais da Canonical, resolvidas na hora para a região e a arquitetura (nenhum ID fixo).">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Ubuntu Server LTS" htmlFor="ubuntu" error={issues["instance.ubuntuVersion"]}>
-                <Select id="ubuntu" value={draft.instance.ubuntuVersion} onChange={(e) => update((c) => ({ ...c, instance: { ...c.instance, ubuntuVersion: e.target.value as typeof c.instance.ubuntuVersion } }))}>
-                  {(images.data?.images.length ? images.data.images.map((i) => i.version) : [draft.instance.ubuntuVersion]).map((v) => (
-                    <option key={v} value={v}>
-                      Ubuntu Server {v} LTS
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="AMI resolvida" help={draft.instance.amiName ?? "Escolha a versão com a AWS conectada."}>
-                <div className="flex items-center gap-2">
-                  <code className="rounded bg-slate-100 px-2 py-1.5 text-sm dark:bg-slate-800">{draft.instance.amiId ?? "—"}</code>
-                  <Button variant="ghost" onClick={() => void images.reload()} aria-label="Atualizar a lista de imagens" disabled={!connected}>
-                    <RefreshCw className="h-4 w-4" />
-                  </Button>
-                </div>
-              </Field>
-            </div>
-            {images.error && <p className="mt-2 text-sm text-red-700">{images.error}</p>}
+          <Card title="Sistema operacional e AMI" description="Lista consultada na AWS para a região e a arquitetura: imagens oficiais (pela conta do publicador), da sua conta e compartilhadas com ela.">
+            <AmiPicker
+              connected={connected}
+              region={region}
+              architecture={arch}
+              instanceType={draft.instance.instanceType}
+              rootDiskGb={draft.rootDisk.sizeGb}
+              amiId={draft.instance.amiId}
+              osFamily={draft.instance.image?.osFamily}
+              osVersion={draft.instance.image?.osVersion ?? draft.instance.ubuntuVersion}
+              instanceTypes={types.data?.instanceTypes}
+              onSelect={selectImage}
+            />
+            {issues["instance.amiId"] && <p className="mt-2 text-sm text-red-700">{issues["instance.amiId"]}</p>}
           </Card>
           <Card title="Disco principal (raiz)">
             <div className="grid gap-4 sm:grid-cols-3">
@@ -200,6 +209,7 @@ export function Ec2ConfigPage({ aws }: PageProps) {
           </Card>
         </div>
         <div className="space-y-4">
+          <AwsConnectionCard aws={aws} region={region} onGoCredentials={() => go("credentials")} />
           <CostCard connected={connected} refreshKey={saved?.updatedAt} />
         </div>
       </div>

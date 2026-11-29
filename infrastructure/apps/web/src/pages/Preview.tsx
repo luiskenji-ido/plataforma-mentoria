@@ -30,7 +30,7 @@ export function PreviewSummary({ preview }: { preview: PreviewResult }) {
           items={[
             ["Região", s.region],
             ["Instância", s.instanceType],
-            ["Ubuntu", <span key="u">{s.ubuntu}{s.amiId && <code className="ml-1 text-xs">{s.amiId}</code>}</span>],
+            ["Sistema", <span key="u">{s.os}{s.amiId && <code className="ml-1 text-xs">{s.amiId}</code>}</span>],
             ["Disco raiz", s.rootDisk],
             ["Volumes de dados", s.dataVolumes.length ? <ul key="v" className="list-disc pl-4">{s.dataVolumes.map((v) => <li key={v}>{v}</li>)}</ul> : "nenhum"],
             ["Rede", s.network],

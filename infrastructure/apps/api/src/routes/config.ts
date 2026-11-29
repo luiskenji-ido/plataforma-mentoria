@@ -16,7 +16,8 @@ export function configRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   /**
    * Grava a configuração. Valores de variáveis secretas vão direto para a configuração cifrada do stack (Pulumi);
-   * em disco e nas respostas fica só "hasValue". A AMI escolhida é conferida na AWS (dona = Canonical).
+   * em disco e nas respostas fica só "hasValue". A AMI escolhida é conferida na AWS antes da prévia e do
+   * provisionamento (existe na região, está disponível e combina com o tipo de instância).
    */
   app.put("/api/config", async (request) => {
     const config = parse(deploymentConfigSchema, request.body);
@@ -32,15 +33,29 @@ export function configRoutes(app: FastifyInstance, ctx: AppContext): void {
     return { ...stored, configHash: configHash(stored.config, stored.secretsVersion) };
   });
 
-  /** Resolve a AMI oficial do Ubuntu da configuração atual (região + versão + arquitetura). */
+  /**
+   * Atalho: escolhe a AMI oficial mais nova do Ubuntu da configuração atual (região + versão + arquitetura),
+   * descoberta na AWS pela conta da Canonical (DescribeImages).
+   */
   app.post("/api/config/resolve-ami", async () => {
     const stored = await ctx.store.load();
-    const { region, ubuntuVersion, architecture } = stored.config.instance;
-    const image = await ctx.catalog.resolveUbuntu(region, ubuntuVersion, architecture);
+    const { region, architecture } = stored.config.instance;
+    const version = stored.config.instance.ubuntuVersion ?? "24.04";
+    const { images } = await ctx.images.list({ region, os: "ubuntu", architecture });
+    const image = images.find((i) => i.osVersion === version && i.latest);
     if (!image) {
-      throw Object.assign(new Error(`O Ubuntu ${ubuntuVersion} (${architecture}) não está disponível em ${region}.`), { statusCode: 404 });
+      throw Object.assign(new Error(`O Ubuntu ${version} (${architecture}) não está disponível em ${region}. Escolha outra versão ou região na tela Configuração da EC2.`), { statusCode: 404 });
     }
-    const config = { ...stored.config, instance: { ...stored.config.instance, amiId: image.amiId, amiName: image.name } };
+    const config = {
+      ...stored.config,
+      instance: {
+        ...stored.config.instance,
+        amiId: image.imageId,
+        amiName: image.name,
+        ubuntuVersion: version,
+        image: { source: image.source, osFamily: image.osFamily, osVersion: image.osVersion, ownerId: image.ownerId, platform: image.platform },
+      },
+    };
     const saved = await ctx.store.save(config, false);
     return { image, ...saved, configHash: configHash(saved.config, saved.secretsVersion) };
   });

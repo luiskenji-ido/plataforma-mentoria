@@ -3,9 +3,12 @@
  * mostrada na prévia (válida por 30 minutos), o nome do stack digitado e o aceite dos custos.
  */
 import type { EngineEvent } from "@pulumi/pulumi/automation";
-import { deploymentConfigSchema, type DeploymentConfig, type PreviewResult } from "@infra/shared";
+import { deploymentConfigSchema, describeOs, type DeploymentConfig, type ImageValidationResult, type PreviewResult } from "@infra/shared";
 import { ingressRules } from "@infra/pulumi";
+import type { AwsCatalog } from "../aws/catalog";
 import type { AwsSession } from "../aws/credentials";
+import type { AmiDiscovery } from "../aws/images";
+import { validateImageSelection } from "../aws/validation";
 import { parseStatusOutput, type AwsOperations } from "../aws/operations";
 import { estimateCost, type PriceSource } from "../aws/pricing";
 import type { StackService } from "../pulumi/stacks";
@@ -24,6 +27,9 @@ export interface WorkflowDeps {
   session: Pick<AwsSession, "getStatus" | "envForSubprocess">;
   stacks: Pick<StackService, "ensureSecrets" | "preview" | "up" | "refresh" | "destroy" | "outputs">;
   aws: Pick<AwsOperations, "waitSsmOnline" | "runFixed" | "putImage" | "ecrLogin">;
+  /** Conferência da AMI e do tipo de instância na AWS antes da prévia e do provisionamento. */
+  images: Pick<AmiDiscovery, "get">;
+  catalog: Pick<AwsCatalog, "instanceType">;
   docker: Pick<DockerImages, "serverVersion" | "build" | "push">;
   runner: Runner;
   http: HttpCheck;
@@ -40,6 +46,7 @@ export class ApprovalError extends Error {
 const STEP_LABELS = {
   credentials: "Validando as credenciais da AWS",
   config: "Validando a configuração",
+  image: "Conferindo a AMI e o tipo de instância na AWS",
   secrets: "Preparando os segredos (cifrados no stack)",
   preview: "Calculando as mudanças (pulumi preview)",
   cost: "Estimando os custos",
@@ -83,7 +90,7 @@ export function previewSummary(config: DeploymentConfig): PreviewResult["summary
   return {
     region: config.instance.region,
     instanceType: `${config.instance.instanceType} (${config.instance.architecture})`,
-    ubuntu: `Ubuntu Server ${config.instance.ubuntuVersion} LTS${config.instance.amiName ? ` — ${config.instance.amiName}` : ""}`,
+    os: `${describeOs(config.instance)}${config.instance.amiName ? ` — ${config.instance.amiName}` : ""}`,
     amiId: config.instance.amiId,
     rootDisk: `${config.rootDisk.sizeGb} GiB ${config.rootDisk.type}${config.rootDisk.encrypted ? " cifrado" : ""}`,
     dataVolumes: config.dataVolumes.map((v) => `${v.name}: ${v.sizeGb} GiB ${v.type} em ${v.mountPath} (cifrado; ${v.deleteOnDestroy ? "apagado no destroy" : "preservado no destroy"})`),
@@ -116,7 +123,7 @@ export class Workflows {
       throw new ApprovalError(`Configuração inválida: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
     }
     if (!parsed.data.instance.amiId) {
-      throw new ApprovalError("Escolha a versão do Ubuntu na tela Configuração da EC2 (a AMI oficial é resolvida na hora).");
+      throw new ApprovalError("Escolha o sistema operacional e a AMI na tela Configuração da EC2 (a lista vem da AWS para a região).");
     }
     const missing = parsed.data.application.env.filter((e) => e.secret && !e.hasValue).map((e) => e.key);
     if (missing.length) {
@@ -125,12 +132,40 @@ export class Workflows {
     return parsed.data;
   }
 
+  /**
+   * Antes de qualquer Pulumi: a conta conectada, a AMI existe e está acessível na região, está disponível, é de
+   * origem confiável e combina com o tipo de instância, a arquitetura da imagem Docker e o disco raiz.
+   */
+  async verifyImage(op: Operation, config: DeploymentConfig): Promise<ImageValidationResult> {
+    const status = this.deps.session.getStatus();
+    const result = await validateImageSelection(
+      { region: config.instance.region, amiId: config.instance.amiId!, instanceType: config.instance.instanceType, rootDiskGb: config.rootDisk.sizeGb },
+      { images: this.deps.images, catalog: this.deps.catalog, accountId: status.accountId },
+    );
+    const issues = [...result.issues];
+    if (result.image && result.image.architecture !== config.instance.architecture) {
+      issues.push({
+        code: "ARCH_MISMATCH",
+        severity: "error",
+        message: `A AMI é ${result.image.architecture} e a configuração gera a imagem Docker para ${config.instance.architecture}: escolha a AMI de novo na tela Configuração da EC2.`,
+      });
+    }
+    for (const w of issues.filter((i) => i.severity === "warning")) op.log(w.message, "warn");
+    const errors = issues.filter((i) => i.severity === "error");
+    if (errors.length) {
+      throw new Error(errors.map((e) => e.message).join(" "));
+    }
+    op.log(`Conta ${status.accountId ?? "?"} · região ${config.instance.region} · ${result.image!.imageId} (${result.image!.osLabel}, ${result.image!.architecture}) · ${config.instance.instanceType}`);
+    return { ...result, issues };
+  }
+
   async preview(stored: StoredConfig): Promise<Operation> {
     this.ensureConnected();
     const config = this.validate(stored);
-    return this.deps.operations.start("preview", config.stackName, steps("credentials", "config", "secrets", "preview", "cost"), async (op) => {
+    return this.deps.operations.start("preview", config.stackName, steps("credentials", "config", "image", "secrets", "preview", "cost"), async (op) => {
       await op.run("credentials", () => this.deps.session.envForSubprocess(config.instance.region).then(() => undefined), () => this.deps.session.getStatus().arn);
       await op.run("config", async () => undefined, () => "ok");
+      await op.run("image", () => this.verifyImage(op, config), (r) => `${r.image?.imageId} disponível em ${r.region}`);
       await op.run("secrets", () => this.deps.stacks.ensureSecrets(config));
       const plan = await op.run("preview", () => this.deps.stacks.preview(config, pulumiLogger(op)), (p) => Object.entries(p.changeSummary).map(([k, v]) => `${k}: ${v}`).join(", "));
       const cost = await op.run("cost", () => estimateCost(config, this.deps.prices), (c) => `~US$ ${c.monthlyTotalUsd.toFixed(2)}/mês${c.incomplete ? " (incompleto)" : ""}`);
@@ -178,10 +213,12 @@ export class Workflows {
     return this.deps.operations.start(
       "provision",
       config.stackName,
-      steps("credentials", "config", "secrets", "build", "infra", "push", "register", "ready", "bootstrap", "deploy", "health"),
+      steps("credentials", "config", "image", "secrets", "build", "infra", "push", "register", "ready", "bootstrap", "deploy", "health"),
       async (op) => {
         await op.run("credentials", () => this.deps.session.envForSubprocess(config.instance.region).then(() => undefined), () => this.deps.session.getStatus().arn);
         await op.run("config", () => this.deps.docker.serverVersion(), (v) => `Docker ${v}; configuração aprovada na prévia`);
+        // Confere de novo: a AMI pode ter sido removida ou ficado indisponível depois da prévia
+        await op.run("image", () => this.verifyImage(op, config), (r) => `${r.image?.imageId} disponível em ${r.region}`);
         await op.run("secrets", () => this.deps.stacks.ensureSecrets(config));
         // A imagem é gerada antes da infraestrutura: um erro no build não deixa recursos cobrados parados
         const tag = await immutableTag(this.deps.runner, this.deps.repoRoot);
@@ -229,7 +266,7 @@ export class Workflows {
     await op.run("register", () => this.deps.aws.putImage(region, String(out.imageParameterName), remoteRef), () => String(out.imageParameterName));
     await op.run("ready", () => this.deps.aws.waitSsmOnline(region, instanceId, 10 * 60_000, (m) => op.log(m)), () => `${instanceId} online no Systems Manager`);
     if (firstTime) {
-      await op.run("bootstrap", () => this.waitBootstrap(op, region, instanceId), (s) => `Docker ${s.dockerVersion ?? "?"} no Ubuntu ${s.ubuntu ?? "?"}`);
+      await op.run("bootstrap", () => this.waitBootstrap(op, region, instanceId), (s) => `Docker ${s.dockerVersion ?? "?"} no ${s.ubuntu ? `Ubuntu ${s.ubuntu}` : describeOs(config.instance)}`);
     }
     const deploy = await op.run("deploy", () => this.deps.aws.runFixed(region, instanceId, "deploy", 900), (r) => r.status);
     op.log(deploy.output);

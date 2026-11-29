@@ -121,9 +121,26 @@ describe("programa Pulumi", () => {
     expect(byType("aws:ec2/instance:Instance")[0]!.inputs.subnetId).toBe("subnet-0123456789abcdef0");
   });
 
+  it("usa a AMI escolhida no painel (qualquer região/arquitetura) e marca o sistema na tag OS", async () => {
+    const c = base();
+    c.instance.region = "us-east-2";
+    c.network.availabilityZone = "us-east-2a";
+    c.instance.architecture = "arm64";
+    c.instance.instanceType = "t4g.medium";
+    c.instance.amiId = "ami-0fedcba9876543210";
+    c.instance.image = { source: "official", osFamily: "ubuntu", osVersion: "26.04", ownerId: "099720109477", platform: "linux" };
+    const { outputs, resolve } = await run(c);
+    const instance = byType("aws:ec2/instance:Instance")[0]!;
+    expect(instance.inputs.ami).toBe("ami-0fedcba9876543210");
+    expect(instance.inputs.instanceType).toBe("t4g.medium");
+    expect(instance.inputs.tags).toMatchObject({ OS: "Ubuntu 26.04" });
+    expect(await resolve(outputs.amiId)).toBe("ami-0fedcba9876543210");
+    expect(await resolve(outputs.os)).toBe("Ubuntu 26.04");
+  });
+
   it("sem AMI resolvida, o programa não cria nada", async () => {
     const c = base();
     delete c.instance.amiId;
-    await expect(run(c)).rejects.toThrow(/AMI do Ubuntu não foi resolvida/);
+    await expect(run(c)).rejects.toThrow(/Nenhuma AMI escolhida/);
   });
 });

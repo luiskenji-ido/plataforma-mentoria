@@ -1,4 +1,5 @@
 import { ArrowRight, CheckCircle2, Circle } from "lucide-react";
+import { describeOs } from "@infra/shared";
 import type { PageProps } from "../App";
 import { Alert, Badge, Button, Card, KeyValue, PageHeader } from "../components/ui";
 import { useAsync } from "../hooks/useAsync";
@@ -16,7 +17,7 @@ export function OverviewPage({ go, aws }: PageProps) {
     { done: Boolean(doctor.data && missing.length === 0), label: "Pré-requisitos instalados (Node, Pulumi, Docker)", page: "settings" as const },
     { done: Boolean(doctor.data?.passphraseSet), label: "Senha do estado do Pulumi definida", page: "settings" as const },
     { done: Boolean(aws?.connected), label: "Conectado à AWS", page: "credentials" as const },
-    { done: Boolean(draft?.instance.amiId), label: "EC2 configurada (região, tipo, Ubuntu e disco)", page: "ec2" as const },
+    { done: Boolean(draft?.instance.amiId), label: "EC2 configurada (região, tipo, AMI e disco)", page: "ec2" as const },
     { done: Boolean(draft), label: "Rede, armazenamento e aplicação revisados", page: "storage" as const },
     { done: Boolean(inst.data?.provisioned), label: "Prévia aprovada e infraestrutura provisionada", page: "preview" as const },
   ];
@@ -58,7 +59,7 @@ export function OverviewPage({ go, aws }: PageProps) {
                 ["Stack", <code key="s">{draft.stackName}</code>],
                 ["Região", draft.instance.region],
                 ["Instância", `${draft.instance.instanceType} (${draft.instance.architecture})`],
-                ["Ubuntu", `${draft.instance.ubuntuVersion} LTS ${draft.instance.amiId ? `· ${draft.instance.amiId}` : "· AMI não resolvida"}`],
+                ["Sistema", `${describeOs(draft.instance)} ${draft.instance.amiId ? `· ${draft.instance.amiId}` : "· AMI não escolhida"}`],
                 ["Disco", `${draft.rootDisk.sizeGb} GiB ${draft.rootDisk.type} + ${draft.dataVolumes.length} volume(s) de dados`],
                 ["Aplicação", `${draft.application.name} · porta ${draft.application.hostPort} → ${draft.application.containerPort}`],
               ]}

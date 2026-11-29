@@ -1,5 +1,6 @@
 import { AwsCatalog } from "./aws/catalog";
 import { AwsSession } from "./aws/credentials";
+import { AmiDiscovery } from "./aws/images";
 import { AwsOperations } from "./aws/operations";
 import { AwsPriceList, type PriceSource } from "./aws/pricing";
 import { DockerImages } from "./deployment/docker";
@@ -15,6 +16,7 @@ export interface AppContext {
   settings: Settings;
   session: AwsSession;
   catalog: AwsCatalog;
+  images: AmiDiscovery;
   aws: AwsOperations;
   prices: PriceSource;
   stacks: StackService;
@@ -33,13 +35,16 @@ export function createContext(settings: Settings, overrides: Partial<AppContext>
   const stacks = overrides.stacks ?? new StackService(settings.stateDir, session);
   const operations = overrides.operations ?? new OperationManager(settings.stateDir);
   const http = overrides.http ?? httpCheck;
+  const catalog = overrides.catalog ?? new AwsCatalog(session);
+  const images = overrides.images ?? new AmiDiscovery(session);
   const workflows =
     overrides.workflows ??
-    new Workflows({ session, stacks, aws, docker: new DockerImages(runner), runner, http, prices, repoRoot: settings.repoRoot, operations });
+    new Workflows({ session, stacks, aws, images, catalog, docker: new DockerImages(runner), runner, http, prices, repoRoot: settings.repoRoot, operations });
   return {
     settings,
     session,
-    catalog: overrides.catalog ?? new AwsCatalog(session),
+    catalog,
+    images,
     aws,
     prices,
     stacks,

@@ -4,7 +4,7 @@ import type { OperationSummary } from "@infra/shared";
 import { OperationManager, type Operation } from "../src/deployment/operations";
 import { ApprovalError, Workflows, type WorkflowDeps } from "../src/deployment/workflows";
 import { configHash, type StoredConfig } from "../src/services/configStore";
-import { fakeSession, readyConfig, testSettings } from "./helpers";
+import { fakeSession, instanceTypeInfo, readyConfig, testSettings, ubuntuAmi } from "./helpers";
 
 function stored(): StoredConfig {
   return { config: readyConfig(), updatedAt: new Date().toISOString(), secretsVersion: 0 };
@@ -47,6 +47,8 @@ function deps(overrides: Partial<WorkflowDeps> = {}) {
       putImage: vi.fn(async (_r: string, _n: string, uri: string) => void calls.push(`image:${uri}`)),
       ecrLogin: vi.fn(async () => ({ registry: "123456789012.dkr.ecr.sa-east-1.amazonaws.com", username: "AWS", password: "token-ecr" })),
     } as unknown as WorkflowDeps["aws"],
+    images: { get: vi.fn(async () => ubuntuAmi()) },
+    catalog: { instanceType: vi.fn(async () => instanceTypeInfo()) },
     docker: {
       serverVersion: vi.fn(async () => "29.1.0"),
       build: vi.fn(async () => void calls.push("build")),
@@ -120,6 +122,30 @@ describe("prévia e aprovação", () => {
     }
   });
 
+  it("AMI ausente na região: a prévia para antes do Pulumi com mensagem clara", async () => {
+    const { d, calls } = deps({ images: { get: vi.fn(async () => null) } });
+    const summary = await finished(await new Workflows(d).preview(stored()));
+    expect(summary.status).toBe("failed");
+    expect(summary.steps.find((x) => x.key === "image")?.status).toBe("failed");
+    expect(summary.error).toMatch(/não foi encontrada na região sa-east-1.*Atualize a lista de AMIs/);
+    expect(calls).not.toContain("preview");
+  });
+
+  it("AMI ARM64 com tipo x86: a prévia é bloqueada explicando o motivo", async () => {
+    const { d } = deps({ images: { get: vi.fn(async () => ubuntuAmi({ architecture: "arm64" })) } });
+    const summary = await finished(await new Workflows(d).preview(stored()));
+    expect(summary.status).toBe("failed");
+    expect(summary.error).toMatch(/ARM64.*t3\.medium/);
+    expect(d.stacks.preview).not.toHaveBeenCalled();
+  });
+
+  it("Debian oficial: listável, mas o provisionamento com deploy automático é bloqueado", async () => {
+    const debian = ubuntuAmi({ osFamily: "debian", osVersion: "13", osLabel: "Debian 13", ownerId: "136693071363", ownerName: "Debian" });
+    const { d } = deps({ images: { get: vi.fn(async () => debian) } });
+    const summary = await finished(await new Workflows(d).preview(stored()));
+    expect(summary.error).toMatch(/Debian 13 ainda não é suportado/);
+  });
+
   it("sem AWS conectada nada começa", async () => {
     const { d } = deps({ session: fakeSession(false) as unknown as WorkflowDeps["session"] });
     await expect(new Workflows(d).preview(stored())).rejects.toThrow(/Conecte-se/);
@@ -150,6 +176,19 @@ describe("provisionamento", () => {
     expect(summary.steps.every((st) => st.status === "done")).toBe(true);
     // A aprovação vale para uma execução só
     await expect(wf.provision(s, { configHash: configHash(s.config, 0), confirmStackName: "mentoria-test", acceptCosts: true })).rejects.toThrow(/prévia/);
+  });
+
+  it("AMI removida depois da prévia: o provisionamento confere de novo e para antes de criar recursos", async () => {
+    const { d, calls } = deps();
+    const wf = new Workflows(d);
+    const s = stored();
+    await finished(await wf.preview(s));
+    (d.images.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    const summary = await finished(await wf.provision(s, { configHash: configHash(s.config, 0), confirmStackName: "mentoria-test", acceptCosts: true }));
+    expect(summary.status).toBe("failed");
+    expect(summary.steps.find((x) => x.key === "image")?.status).toBe("failed");
+    expect(calls).not.toContain("up");
+    expect(calls).not.toContain("build");
   });
 
   it("falha no build: para antes de criar qualquer recurso", async () => {

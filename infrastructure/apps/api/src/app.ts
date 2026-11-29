@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance } from "fastify";
+import { AwsApiError, describeAwsError, isAwsSdkError } from "./aws/errors";
 import type { AppContext } from "./context";
 import { awsRoutes } from "./routes/aws";
 import { configRoutes } from "./routes/config";
@@ -41,7 +42,12 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
 
   registerSecurity(app, { allowedHosts: allowedHosts(ctx.settings), allowedOrigins: allowedOrigins(ctx.settings), csrfToken: options.csrfToken });
 
-  app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
+  app.setErrorHandler((original: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
+    // Erros do AWS SDK (UnauthorizedOperation, InvalidAMIID.NotFound…) viram mensagens acionáveis, não "Erro interno."
+    const error: Error & { statusCode?: number; validation?: unknown } = isAwsSdkError(original) ? describeAwsError(original) : original;
+    if (error instanceof AwsApiError) {
+      request.log.warn({ awsCode: error.awsCode, requestId: error.requestId, kind: error.kind, status: error.statusCode }, "erro da AWS");
+    }
     const status = error instanceof ValidationError ? 400 : error.statusCode && error.statusCode >= 400 && error.statusCode < 600 ? error.statusCode : 500;
     if (status >= 500) {
       request.log.error({ err: safeErrorMessage(error) }, "erro na API");

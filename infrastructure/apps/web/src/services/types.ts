@@ -1,4 +1,6 @@
-import type { AwsConnectionStatus, DeploymentConfig, HealthState, OperationSummary } from "@infra/shared";
+import type { AmiSummary, AwsConnectionStatus, DeploymentConfig, HealthState, OperationSummary, OsFamily } from "@infra/shared";
+
+export type { InstanceTypeInfo } from "@infra/shared";
 
 export interface StoredConfigResponse {
   config: DeploymentConfig;
@@ -21,20 +23,41 @@ export interface DoctorResponse {
   aws: AwsConnectionStatus;
 }
 
-export interface InstanceTypeInfo {
-  type: string;
-  vcpus: number;
-  memoryGiB: number;
-  architectures: string[];
-  burstable: boolean;
+export interface RegionInfo {
+  code: string;
+  name: string;
+  optInStatus?: string;
+  accessible?: boolean;
+  reason?: string;
 }
 
-export interface UbuntuImage {
-  version: string;
-  amiId: string;
-  name: string;
-  creationDate?: string;
-  architecture: "x86_64" | "arm64";
+export interface RegionsResponse {
+  source: "static" | "aws";
+  regions: RegionInfo[];
+}
+
+export interface OsSummary {
+  os: OsFamily;
+  label: string;
+  count: number;
+  versions: string[];
+  error?: string;
+}
+
+export interface ImageListResponse {
+  region: string;
+  os: OsFamily;
+  architecture?: string;
+  images: AmiSummary[];
+  cachedAt: string;
+}
+
+export interface ConnectionTestResponse {
+  ok: boolean;
+  region: string;
+  accountId?: string;
+  arn?: string;
+  checks: { action: string; ok: boolean; message: string; awsCode?: string; requestId?: string }[];
 }
 
 export interface ProjectInfo {
