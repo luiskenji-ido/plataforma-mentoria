@@ -19,7 +19,7 @@ import contraste  # noqa: E402
 VERSOES = {'atual': 'http://127.0.0.1:5071', 'prototipo': 'http://127.0.0.1:5070'}
 TELAS = ['/dashboard', '/admin/turmas', '/bancas', '/bancas/avaliadores', '/acompanhamento', '/projetos', '/sessoes',
          '/reunioes', '/avaliacoes', '/demandas', '/admin/usuarios', '/admin/grupos', '/admin/notas', '/admin/frequencia',
-         '/admin/solicitacoes', '/biblioteca', '/onboarding/trilha-tcc/gestao', '/admin/cursos/3/conteudo',
+         '/biblioteca', '/onboarding/trilha-tcc/gestao', '/admin/cursos/3/conteudo',
          '/admin/agentes-seguranca', '/admin/agentes-funcionalidades', '/admin/parametros-regras', '/admin/identidade',
          '/certificados', '/indicadores-voluntariado', '/atividades-extras', '/ocorrencias', '/desistencias']
 TELAS_ALUNO = ['/dashboard', '/meus-cursos/7', '/acompanhamento', '/projetos']
@@ -38,7 +38,7 @@ def medir(versoes):
             resultado[versao] = {}
             for (email, _, perfil), telas in ((CONTAS[0], TELAS), (CONTAS[1], TELAS_ALUNO)):
                 contraste.entrar(pg, base, email, SENHA_DEMO)
-                r = contraste.auditar(pg, base, telas, ao_medir=lambda t, c, x: print(
+                r = contraste.auditar(pg, base, telas, ao_medir=lambda t, c, x, versao=versao, perfil=perfil: print(
                     f"  {versao:9s} {perfil:13s} {t:9s} {c:34s} {sum(f['vezes'] for f in x['falhas']):4d} abaixo de {x['medidos']}", flush=True))
                 for tema, pags in r.items():
                     for caminho, medida in pags.items():

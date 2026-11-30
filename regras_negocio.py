@@ -3,7 +3,7 @@
 PARÂMETROS DAS REGRAS DE NEGÓCIO
 ================================
 Um único lugar para os números que definem as regras da plataforma (frequência mínima do MEC, nota de aprovação,
-pesos da banca, política de senha...). A gestão muda pela tela Administração › Parâmetros de regras; o código lê com
+pesos da banca, política de senha...). A gestão muda pela tela Sistema › Parâmetros de regras; o código lê com
     from regras_negocio import regra
     regra('freq_minima_pct')   # → 75
 Sem valor gravado (ou fora de uma requisição), vale o padrão do catálogo — o sistema funciona igual a antes.
@@ -60,6 +60,13 @@ CATALOGO = {
     'login_tentativas_bloqueio': ('seguranca', 'Tentativas de login antes do bloqueio',
                                   'Depois deste número de senhas erradas seguidas, a conta é bloqueada.',
                                   'inteiro', 5, 3, 20, 'tentativas', 'Login'),
+    'mfa_obrigatorio': ('seguranca', 'Verificação em duas etapas (MFA) obrigatória',
+                        'Todos entram com a senha e o código do app autenticador (Google Authenticator, Microsoft Authenticator…). '
+                        'Desligado, o MFA fica opcional: vale só para quem já ativou.',
+                        'sim_nao', True, None, None, '', 'Login'),
+    'mfa_no_login_google': ('seguranca', 'Pedir o código do MFA também no login pelo Google',
+                            'Desligado, quem entra com a conta Google usa a verificação em duas etapas do próprio Google.',
+                            'sim_nao', False, None, None, '', 'Login com Google'),
     'senha_dias_expiracao': ('seguranca', 'Validade da senha', 'Dias até a plataforma pedir uma senha nova (aviso no painel).',
                              'inteiro', 90, 15, 365, 'dias', 'Painel (aviso de troca de senha)'),
     'ocorrencia_prazo_dias': ('acompanhamento', 'Prazo para responder uma ocorrência',
@@ -147,7 +154,7 @@ def converter(tipo, texto):
         try:
             return round(float(texto.replace(',', '.')), 2)
         except ValueError:
-            raise ValueError('Informe um número (ex.: 7 ou 6,5).')
+            raise ValueError('Informe um número (ex.: 7 ou 6,5).') from None
     if tipo == 'sim_nao':
         if texto.lower() not in ('sim', 'nao', 'não', 'true', 'false', '1', '0'):
             raise ValueError('Escolha sim ou não.')
@@ -233,10 +240,16 @@ def _historico(chave, acao, anterior, novo, motivo, usuario_id):
                                       usuario_id=usuario_id, data=datetime.utcnow()))
 
 
-def salvar_varios(valores, usuario_id, motivo=''):
-    """valores = {chave: texto}. Valida tudo antes de gravar (inclusive pesos que somam 100%).
-    Devolve (alteradas, erros) — com qualquer erro nada é gravado."""
-    db, ParametroRegra, _ = _modelos()
+def preparar_varios(valores):
+    """Só valida, sem gravar (para a requisição de mudança): devolve ({chave: (anterior, novo) em texto} das regras que
+    MUDAM, erros). Mesmas regras do salvar_varios: tipo, limites e pesos da banca somando 100%."""
+    novos, erros = _validar(valores)
+    if erros:
+        return {}, erros
+    return {c: (para_texto(regra(c)), para_texto(v)) for c, v in novos.items() if v != regra(c)}, {}
+
+
+def _validar(valores):
     gravados = _gravados()
     novos, erros = {}, {}
     for chave, texto in valores.items():
@@ -257,6 +270,15 @@ def salvar_varios(valores, usuario_id, motivo=''):
     pesos = {c: novos.get(c, regra(c)) for c in SOMA_100}
     if any(c in novos for c in SOMA_100) and sum(pesos.values()) != 100:
         erros['banca_peso_escrito'] = f'Os pesos da banca somam {sum(pesos.values())}%: precisam somar 100%.'
+    return novos, erros
+
+
+def salvar_varios(valores, usuario_id, motivo=''):
+    """valores = {chave: texto}. Valida tudo antes de gravar (inclusive pesos que somam 100%).
+    Devolve (alteradas, erros) — com qualquer erro nada é gravado."""
+    db, ParametroRegra, _ = _modelos()
+    gravados = _gravados()
+    novos, erros = _validar(valores)
     if erros:
         return [], erros
     alteradas = []

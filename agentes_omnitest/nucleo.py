@@ -94,8 +94,6 @@ ROTAS = {
     "usuarios": {"caminho": "/admin/usuarios", "nome": "Cadastros & Usuários"},
     "grupos": {"caminho": "/admin/grupos", "nome": "Grupos"},
     "demandas": {"caminho": "/demandas", "nome": "Portal de Demandas"},
-    "solicitacoes": {"caminho": "/admin/solicitacoes", "nome": "Solicitações de Mentoria"},
-    "banco": {"caminho": "/admin/banco", "nome": "Manutenção (DB)"},
     "banca": {"caminho": "/projetos/banca/{projeto_id}", "nome": "Sala da Banca"},
     "atividades_extras": {"caminho": "/atividades-extras", "nome": "Atividades extras"},
     "reunioes": {"caminho": "/reunioes", "nome": "Reuniões instituição × B2B"},
@@ -126,8 +124,7 @@ ARQUIVOS_POR_MODULO = {
     "Cadastros & Usuários": "app.py (rota gerenciar_usuarios), templates/admin_usuarios.html",
     "Grupos": "app.py (rota gerenciar_grupos), templates/admin_grupos.html",
     "Portal de Demandas": "app.py (rota portal_demandas), templates/demandas.html",
-    "Solicitações de Mentoria": "app.py (rota gerenciar_solicitacoes), templates/admin_solicitacoes.html",
-    "Manutenção (DB)": "app.py (manutencao_banco, baixar_backup, relatorio_auditoria_backup), backup_servico.py, templates/admin_banco.html",
+    "Backup fora da plataforma": "app.py (rotas de backup removidas: o serviço privado mentoria-backup cuida disso)",
     "Recuperação de Senha": "app.py (rotas recuperar_senha e trocar_senha_obrigatoria), templates/index.html, templates/perguntas_seguranca.html, templates/trocar_senha.html",
     "Autenticação": "app.py (rotas login e logout), templates/index.html",
     "Regras de Entrada": "app.py (verificar_onboarding, verificar_frequencia_diaria, registrar_frequencia), templates/base.html, templates/onboarding.html",
@@ -1270,8 +1267,8 @@ class AgenteOmniTest:
             problemas.append(f"{len(dados)} linha(s) no CSV × {total} lançamento(s) no escopo do perfil")
         if "Empresa Associada" in cabecalho:
             col_nome, col_emp = cabecalho.index("Nome do Colaborador"), cabecalho.index("Empresa Associada")
-            erradas = sorted({l[col_nome] for l in dados
-                              if empresas_por_pessoa.get(l[col_nome]) and not all(e in l[col_emp] for e in empresas_por_pessoa[l[col_nome]])})
+            erradas = sorted({linha[col_nome] for linha in dados
+                              if empresas_por_pessoa.get(linha[col_nome]) and not all(e in linha[col_emp] for e in empresas_por_pessoa[linha[col_nome]])})
             if erradas:
                 problemas.append(f"'Empresa Associada' sem a empresa real de: {', '.join(erradas[:5])} (saiu como '{dados[0][col_emp]}')")
         if problemas:

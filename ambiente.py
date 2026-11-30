@@ -33,10 +33,10 @@ RAIZ = os.path.dirname(os.path.abspath(__file__))
 
 HOSPEDAGENS = {
     'servidor': ('Servidor próprio (Linux)', 'vm'),
-    'aws_vm': ('AWS · máquina virtual (EC2 / Lightsail)', 'vm'),
+    'aws_vm': ('AWS · máquina virtual (EC2 / Lightsail / Elastic Beanstalk)', 'vm'),
     'gcp_vm': ('GCP · máquina virtual (Compute Engine)', 'vm'),
     'azure_vm': ('Azure · máquina virtual', 'vm'),
-    'aws_conteiner': ('AWS · contêiner (App Runner / ECS)', 'conteiner'),
+    'aws_conteiner': ('AWS · contêiner (App Runner / ECS / Lambda)', 'conteiner'),
     'gcp_conteiner': ('GCP · contêiner (Cloud Run)', 'conteiner'),
     'azure_conteiner': ('Azure · contêiner (App Service / Container Apps)', 'conteiner'),
     'pythonanywhere': ('PythonAnywhere', 'gerenciada'),
@@ -78,7 +78,7 @@ MATRIZ = [
     # recurso,                                  vm,          conteiner,                                   gerenciada (PythonAnywhere)
     ('Telas, cadastros, relatórios e certificados', ('ligado', ''), ('ligado', ''), ('ligado', '')),
     ('Arquivos enviados, logos e documentos',   ('ligado', ''), ('limitado', 'só com volume montado em /app/uploads e /app/instance'), ('ligado', '')),
-    ('Backups agendados',                       ('ligado', ''), ('limitado', 'use o backup do banco gerenciado; com volume, também o da plataforma'), ('ligado', 'tarefa agendada na aba Tasks')),
+    ('Backups agendados',                       ('ligado', 'serviço privado de backup'), ('ligado', 'serviço privado de backup'), ('ligado', 'serviço privado de backup')),
     ('Lembretes e avisos automáticos',          ('ligado', 'timer do systemd'), ('limitado', 'agendador da nuvem chamando tarefas_agendadas.py'), ('ligado', 'aba Tasks')),
     ('E-mail, Google e Microsoft 365',          ('ligado', ''), ('ligado', ''), ('ligado', 'Google e Microsoft exigem conta paga (lista de sites liberados)')),
     ('Assistente e IAs (Claude / Gemini)',      ('ligado', ''), ('ligado', ''), ('ligado', 'conta paga para acessar as APIs')),
@@ -87,6 +87,12 @@ MATRIZ = [
     ('Agente Orquestrador (corrige o código)',  ('ligado', 'precisa do Git'), ('desligado', 'código só de leitura'), ('limitado', 'Git e processos limitados')),
 ]
 COLUNAS_MATRIZ = {'vm': 1, 'conteiner': 2, 'gerenciada': 3, 'computador': 1}
+# Cabeçalho da matriz: o tipo de hospedagem e as nuvens de cada um (a mesma ordem das colunas)
+NOMES_COLUNAS = [
+    ('vm', 'Máquina virtual', ['AWS EC2 / Lightsail', 'GCP Compute Engine', 'Azure VM', 'Servidor próprio']),
+    ('conteiner', 'Contêiner', ['AWS App Runner / ECS', 'GCP Cloud Run', 'Azure Container Apps']),
+    ('gerenciada', 'Hospedagem gerenciada', ['PythonAnywhere']),
+]
 
 _CACHE = {}
 
@@ -114,12 +120,50 @@ def hospedagem():
         return 'gcp_conteiner'
     if os.environ.get('WEBSITE_SITE_NAME') or os.environ.get('CONTAINER_APP_NAME'):
         return 'azure_conteiner'
-    if os.environ.get('ECS_CONTAINER_METADATA_URI_V4') or os.environ.get('AWS_APP_RUNNER_SERVICE_ID') \
-            or (os.environ.get('AWS_EXECUTION_ENV') or '').startswith('AWS_ECS'):
+    aws = aws_servico()
+    if aws in ('ecs', 'app_runner', 'lambda'):
         return 'aws_conteiner'
+    if aws in ('elastic_beanstalk', 'ec2'):
+        return 'aws_vm'
     if sys.platform.startswith('linux'):
         return 'servidor'
     return 'computador'
+
+
+def _ler_arquivo(caminho):
+    try:
+        with open(caminho, encoding='utf-8', errors='ignore') as f:
+            return f.read(200).strip()
+    except OSError:
+        return ''
+
+
+def arquivo_client_secret_google():
+    """Credencial OAuth do Google (Agenda e Gmail). Em contêiner ela é montada como segredo (nunca vai na imagem) e o
+    caminho vem de GOOGLE_CLIENT_SECRETS_FILE; sem a variável, o client_secret.json da pasta da plataforma."""
+    return (os.environ.get('GOOGLE_CLIENT_SECRETS_FILE') or '').strip() or os.path.join(RAIZ, 'client_secret.json')
+
+
+def aws_servico():
+    """Qual serviço da AWS está rodando a plataforma, pelas marcas que a própria AWS deixa (sem chamar a rede):
+    Lambda e ECS/Fargate pelas variáveis de ambiente, App Runner pela variável dele, Elastic Beanstalk pela pasta
+    /opt/elasticbeanstalk e EC2 pelo fabricante da máquina (Amazon EC2) ou pelo identificador do hipervisor.
+    Devolve 'lambda', 'ecs', 'app_runner', 'elastic_beanstalk', 'ec2' ou None (não é AWS)."""
+    execucao = os.environ.get('AWS_EXECUTION_ENV') or ''
+    if os.environ.get('AWS_LAMBDA_FUNCTION_NAME') or execucao.startswith('AWS_Lambda'):
+        return 'lambda'
+    if os.environ.get('ECS_CONTAINER_METADATA_URI_V4') or os.environ.get('ECS_CONTAINER_METADATA_URI') or execucao.startswith('AWS_ECS'):
+        return 'ecs'
+    if os.environ.get('AWS_APP_RUNNER_SERVICE_ID'):
+        return 'app_runner'
+    if not sys.platform.startswith('linux'):
+        return None
+    if os.path.isdir('/opt/elasticbeanstalk') or execucao.startswith('AWS_ElasticBeanstalk'):
+        return 'elastic_beanstalk'
+    fabricante = ' '.join(_ler_arquivo(f'/sys/devices/virtual/dmi/id/{c}') for c in ('sys_vendor', 'board_vendor', 'bios_vendor'))
+    if 'Amazon EC2' in fabricante or _ler_arquivo('/sys/hypervisor/uuid').lower().startswith('ec2'):
+        return 'ec2'
+    return None
 
 
 def tipo_hospedagem(chave=None):
@@ -133,6 +177,11 @@ def nome_hospedagem(chave=None):
 def disco_persistente():
     """Contêiner só guarda arquivos com volume montado (DISCO_PERSISTENTE=1, gravado pelo instalador)."""
     return tipo_hospedagem() != 'conteiner' or os.environ.get('DISCO_PERSISTENTE') == '1'
+
+
+def arquivos_em_bucket():
+    """Arquivos enviados num bucket compatível com S3 (ARMAZENAMENTO=s3): não dependem do disco do servidor."""
+    return (os.environ.get('ARMAZENAMENTO') or '').strip().lower() == 's3'
 
 
 def dialeto_do_banco():
@@ -247,20 +296,46 @@ def _arquivo_batimento():
     return os.path.join(RAIZ, 'instance', 'ultima_execucao_tarefas.txt')
 
 
-def anotar_execucao_das_tarefas():
+CHAVE_BATIMENTO_REDIS = 'mentoria:tarefas:ultima_execucao'
+
+
+def _redis_do_batimento():
+    """Com REDIS_URL (contêiner), o batimento fica no Redis: o worker grava e as réplicas web leem."""
+    url = (os.environ.get('REDIS_URL') or '').strip()
+    if not url:
+        return None
+    import redis
+    return redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+
+
+def anotar_execucao_das_tarefas(agora=None):
+    momento = (agora or datetime.now()).isoformat(timespec='seconds')
     try:
+        cliente = _redis_do_batimento()
+        if cliente is not None:
+            cliente.set(CHAVE_BATIMENTO_REDIS, momento)
+            return
         os.makedirs(os.path.dirname(_arquivo_batimento()), exist_ok=True)
         with open(_arquivo_batimento(), 'w', encoding='utf-8') as f:
-            f.write(datetime.now().isoformat(timespec='seconds'))
-    except OSError:
-        pass
+            f.write(momento)
+    except Exception as erro:  # o batimento é só um indicador da tela Ambiente; nunca derruba as tarefas
+        import logging
+        logging.getLogger('ambiente').warning('Não foi possível anotar a execução das tarefas: %s', erro)
 
 
 def ultima_execucao_das_tarefas():
     try:
+        cliente = _redis_do_batimento()
+        if cliente is not None:
+            valor = cliente.get(CHAVE_BATIMENTO_REDIS)
+            return datetime.fromisoformat(valor.decode()) if valor else None
         with open(_arquivo_batimento(), encoding='utf-8') as f:
             return datetime.fromisoformat(f.read().strip())
     except (OSError, ValueError):
+        return None
+    except Exception as erro:
+        import logging
+        logging.getLogger('ambiente').warning('Não foi possível ler a execução das tarefas: %s', erro)
         return None
 
 
@@ -323,41 +398,31 @@ def recursos():
         itens.append(_item('banco_local', 'Banco num contêiner', 'desligado', 'O SQLite fica no disco do contêiner e se perde a cada reinício.',
                            'Use um banco gerenciado (RDS, Cloud SQL ou Azure Database) no DATABASE_URL.', 'Banco de dados'))
 
-    # Backup
-    pasta = pasta_backups()
-    ferramenta = ferramenta_backup(d)
-    if d == 'mssql':
-        itens.append(_item('backup', 'Backup pela plataforma', 'desligado',
-                           'No SQL Server o backup é feito pelo próprio servidor do banco (ou pelo Azure), não pela plataforma.',
-                           'Configure o plano de manutenção do SQL Server ou o backup automático do Azure SQL.', 'Backup'))
-    elif not ferramenta:
-        apt = BANCOS[d].get('apt', '')
-        itens.append(_item('backup', 'Backup pela plataforma', 'desligado', f"Falta o programa {BANCOS[d]['backup']} neste servidor.",
-                           f"sudo apt install {apt}" if apt else '', 'Backup'))
-    elif not disco_persistente():
-        itens.append(_item('backup', 'Backup pela plataforma', 'desligado', 'O disco do contêiner é apagado a cada reinício.',
-                           'Monte um volume e defina DISCO_PERSISTENTE=1 e BACKUP_DIR; ou use o backup do banco gerenciado.', 'Backup'))
-    elif not _gravavel(pasta):
-        itens.append(_item('backup', 'Backup pela plataforma', 'desligado', f'Sem permissão para gravar em {pasta}.',
-                           f'sudo mkdir -p {pasta} && sudo chown <usuário do site> {pasta}', 'Backup'))
+    # Backup: serviço privado mentoria-backup (host separado, sem acesso público)
+    import cliente_backup
+    if not cliente_backup.configurado():
+        itens.append(_item('backup', 'Backups (serviço privado de backup)', 'desligado',
+                           'A plataforma não faz backups: eles rodam no serviço privado, que não está configurado aqui.',
+                           'Defina BACKUP_SERVICO_URL e BACKUP_SERVICO_TOKEN (README do mentoria-ecossistema).', 'Backup'))
     else:
-        livre = espaco_livre(pasta)
-        pouco = livre is not None and livre < 1024 ** 3
-        itens.append(_item('backup', 'Backup pela plataforma', 'atencao' if pouco else 'ligado',
-                           f'Pasta {pasta}' + (f' · menos de 1 GB livre' if pouco else ''), 'Libere espaço no disco.' if pouco else '', 'Backup'))
-    externa = pasta_backups_externa()
-    if externa and _gravavel(externa):
-        itens.append(_item('backup_externo', 'Cópia dos backups fora do servidor', 'ligado', f'Pasta {externa}', '', 'Backup'))
-    else:
-        itens.append(_item('backup_externo', 'Cópia dos backups fora do servidor', 'atencao',
-                           'Sem segunda cópia: se o disco do servidor falhar, o banco e os backups se perdem juntos.' if not externa
-                           else f'Sem permissão para gravar em {externa}.',
-                           'Defina BACKUP_DIR_EXTERNO com um disco de rede, um volume da nuvem ou uma pasta sincronizada pelo rclone.', 'Backup'))
+        saude = cliente_backup.saude()
+        if saude is None:
+            itens.append(_item('backup', 'Backups (serviço privado de backup)', 'atencao', 'O serviço de backup não respondeu agora.',
+                               'Confira o serviço no host de backup e o enlace privado entre os hosts.', 'Backup'))
+        else:
+            estado = {'Saudável': 'ligado', 'Atenção': 'atencao'}.get(saude.get('situacao'), 'desligado')
+            itens.append(_item('backup', 'Backups (serviço privado de backup)', estado,
+                               f"Situação: {saude.get('situacao')}" + (f" · {saude['motivo']}" if saude.get('motivo') else ''),
+                               '' if estado == 'ligado' else 'Veja os detalhes na tela do serviço de backup (pela VPN).', 'Backup'))
 
     # Arquivos e tarefas
-    itens.append(_item('arquivos', 'Arquivos enviados, logos e documentos', 'ligado' if disco_persistente() else 'desligado',
-                       'Gravados no disco do servidor.' if disco_persistente() else 'O disco do contêiner é apagado a cada reinício.',
-                       '' if disco_persistente() else 'Monte volumes em /app/uploads e /app/instance e defina DISCO_PERSISTENTE=1.'))
+    if arquivos_em_bucket():
+        itens.append(_item('arquivos', 'Arquivos enviados, logos e documentos', 'ligado',
+                           f"No bucket {os.environ.get('S3_BUCKET') or ''} (compatível com S3): não dependem do disco do servidor."))
+    else:
+        itens.append(_item('arquivos', 'Arquivos enviados, logos e documentos', 'ligado' if disco_persistente() else 'desligado',
+                           'Gravados no disco do servidor.' if disco_persistente() else 'O disco do contêiner é apagado a cada reinício.',
+                           '' if disco_persistente() else 'Use ARMAZENAMENTO=s3 (bucket) ou monte volumes em /app/uploads e /app/instance e defina DISCO_PERSISTENTE=1.'))
     ultima = ultima_execucao_das_tarefas()
     if ultima and (datetime.now() - ultima).total_seconds() < 3 * 3600:
         itens.append(_item('tarefas', 'Lembretes, avisos e backups agendados', 'ligado', f"Última execução: {ultima:%d/%m/%Y %H:%M}."))
@@ -374,10 +439,11 @@ def recursos():
     itens.append(_item('email', 'E-mail (SMTP)', 'ligado' if os.environ.get('MAIL_SERVER') else 'atencao',
                        'Configurado.' if os.environ.get('MAIL_SERVER') else 'Sem servidor de e-mail: avisos só aparecem na plataforma.',
                        'Preencha MAIL_SERVER, MAIL_USERNAME e MAIL_PASSWORD no .env.', 'Integrações'))
-    google = os.path.exists(os.path.join(RAIZ, 'client_secret.json'))
+    google = os.path.exists(arquivo_client_secret_google())
     itens.append(_item('google', 'Google (Agenda e Gmail)', 'ligado' if google else 'atencao',
                        'Configurado.' if google else 'Sem client_secret.json: Conectar Google fica indisponível.',
-                       'Coloque o client_secret.json do Google Cloud na pasta da plataforma.', 'Integrações'))
+                       'Coloque o client_secret.json do Google Cloud na pasta da plataforma (ou informe o caminho em '
+                       'GOOGLE_CLIENT_SECRETS_FILE).', 'Integrações'))
     try:
         import microsoft365
         m365 = microsoft365.configurado()
@@ -399,7 +465,8 @@ def recursos():
     segundo_plano = tipo != 'conteiner'
     itens.append(_item('agentes', 'Agentes de Segurança, Banco e Funcionalidades', 'ligado' if segundo_plano else 'desligado',
                        'Rodam em segundo plano neste servidor.' if segundo_plano else 'O contêiner encerra processos em segundo plano.',
-                       '' if segundo_plano else 'Rode os agentes numa máquina virtual ou no computador de desenvolvimento.', 'Agentes'))
+                       '' if segundo_plano else 'Rode os agentes numa máquina virtual (no Docker Desktop, simule a EC2 com '
+                                                'docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).', 'Agentes'))
     chromium = chromium_disponivel()
     fim_a_fim = segundo_plano and chromium
     itens.append(_item('omnitest', 'Agentes OmniTest (testes no navegador)', 'ligado' if fim_a_fim else 'desligado',
@@ -419,23 +486,11 @@ def disponivel(chave):
         'agentes': lambda: (tipo_hospedagem() != 'conteiner', 'O contêiner encerra processos em segundo plano: rode os agentes numa máquina virtual.'),
         'omnitest': lambda: (tipo_hospedagem() != 'conteiner' and chromium_disponivel(),
                              'Sem o navegador Chromium neste servidor: os agentes OmniTest não rodam aqui.'),
-        'backup': lambda: _backup_disponivel(),
     }
     if chave not in rapidos:
         return True, ''
     ok, motivo = rapidos[chave]()
     return bool(ok), ('' if ok else motivo)
-
-
-def _backup_disponivel():
-    d = dialeto_do_banco()
-    if d == 'mssql':
-        return False, 'No SQL Server o backup é feito pelo próprio servidor do banco (ou pelo Azure), não pela plataforma.'
-    if not ferramenta_backup(d):
-        return False, f"Falta o programa {BANCOS.get(d, {}).get('backup')} neste servidor (veja Ambiente e compatibilidade)."
-    if not disco_persistente():
-        return False, 'O disco do contêiner é apagado a cada reinício: monte um volume ou use o backup do banco gerenciado.'
-    return True, ''
 
 
 def resumo():
@@ -453,6 +508,6 @@ def resumo():
         'pasta_padrao': pasta_backups_padrao(chave), 'livre': espaco_livre(pasta_backups()),
         'agendamentos_padrao': AGENDAMENTOS_PADRAO,
         'itens': itens, 'contagem': {e: sum(1 for i in itens if i['estado'] == e) for e in ('ligado', 'atencao', 'desligado')},
-        'matriz': MATRIZ, 'coluna': coluna, 'hospedagens': HOSPEDAGENS, 'bancos': BANCOS, 'bancos_por_tipo': BANCOS_POR_TIPO,
+        'matriz': MATRIZ, 'coluna': coluna, 'nomes_colunas': NOMES_COLUNAS, 'hospedagens': HOSPEDAGENS, 'bancos': BANCOS, 'bancos_por_tipo': BANCOS_POR_TIPO,
         'python': sys.version.split()[0],
     }

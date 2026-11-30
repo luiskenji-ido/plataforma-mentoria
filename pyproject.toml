@@ -1,0 +1,50 @@
+# Configuração das ferramentas de desenvolvimento (testes, lint e formatação).
+# A aplicação continua instalada por requirements.txt; as ferramentas ficam em requirements-dev.txt.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "unit: testes de unidade (sem rede, banco ou disco)",
+    "integration: testes contra serviços reais em contêineres (MySQL, Redis, MinIO)",
+    "e2e: testes contra a imagem de produção rodando com as dependências",
+]
+filterwarnings = [
+    "ignore:Cannot correctly sort tables:sqlalchemy.exc.SAWarning",
+    "ignore::DeprecationWarning:google.*",
+    "ignore::DeprecationWarning:pyasn1.*",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = [
+    "tests/*", ".venv*/*", "agentes_*/*", "prototipo_ux/*", "migrations/*", "deploy/*",
+    "Agent Reports/*", "Backup_repository/*", "uploads/*", "instance/*",
+]
+
+[tool.coverage.report]
+skip_empty = true
+show_missing = false
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = [
+    ".venv*", "Agent Reports", "Backup_repository", "Log_auditoria_backup", "uploads", "instance",
+    "prototipo_ux/dados", "migrations/versions",
+]
+
+[tool.ruff.lint]
+# Regras padrão do ruff (erros reais de Python) + bugbear (armadilhas comuns)
+select = ["E4", "E7", "E9", "F", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+# Imports no meio do arquivo de propósito: app.py importa os módulos que dependem do app depois de criá-lo
+# (evita import circular); models.py registra o evento depois dos modelos; traducoes.py junta os textos das
+# adequações no fim; nucleo.py ajusta a saída do terminal antes do Playwright.
+"app.py" = ["E402"]
+"models.py" = ["E402"]
+"traducoes.py" = ["E402"]
+"agentes_omnitest/nucleo.py" = ["E402"]

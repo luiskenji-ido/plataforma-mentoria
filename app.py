@@ -5,32 +5,37 @@ from werkzeug.utils import secure_filename
 
 
 # Importações do Flask
-from flask import Flask, render_template, request, redirect, url_for, flash, send_from_directory, send_file, session, jsonify
+from flask import Flask, render_template, request, redirect, url_for, flash, send_file, session, jsonify
+import click
 
 # Importações do Google Calendar
 from google_auth_oauthlib.flow import Flow
-import os
 import httplib2
-import socks
 import google_auth_httplib2
 
 import google.oauth2.credentials
 from googleapiclient.discovery import build
-import datetime
 
 
 # Configuração da Inteligência Artificial
 # Substitua o texto abaixo pela chave enorme que você copiou no Passo 1
-import os
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
+# Logs em JSON na saída padrão, com segredos e e-mails mascarados (logs_estruturados.py)
+import logs_estruturados
+logs_estruturados.configurar_logs()
+
 # As chamadas às IAs (Claude, Gemini e ChatGPT/OpenAI) ficam em provedores_ia.py: ordem de modelos por uso, reserva e teto de gasto.
 
-# Isso permite testarmos o login do Google no nosso computador (localhost) sem HTTPS
-os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'
+# Login do Google sem HTTPS só no computador de desenvolvimento (localhost). Em produção o oauthlib exige HTTPS:
+# o endereço de retorno chega como https pelo ProxyFix (seguranca_web.configurar_seguranca).
+import ambiente
+import seguranca_web
+if not seguranca_web.EM_PRODUCAO:
+    os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'
 
 # Dizemos ao Google que só queremos criar/ver eventos na agenda
 SCOPES = ['https://www.googleapis.com/auth/calendar.events']
@@ -40,7 +45,6 @@ os.environ.setdefault('OAUTHLIB_RELAX_TOKEN_SCOPE', '1')
 # Thread (Tarefa em Segundo Plano)
 import threading
 import secrets
-import shutil
 import time
 
 # Importações de Segurança e Login (Aqui está o LoginManager que faltava!)
@@ -48,13 +52,11 @@ from flask_login import LoginManager, login_user, logout_user, login_required, c
 from flask_bcrypt import Bcrypt
 
 # Importações do Banco de Dados
-from models import db, Usuario, Curso, Acompanhamento, SessaoMentoria, FeedbackSessao, QADuvida, HistoricoProgresso, aluno_mentor, HistoricoSenha, SegurancaUsuario, SolicitacaoMentoria, RegistroBackup, Projeto, Tarefa, Grupo, grupo_usuario, RegistroBackup, Projeto, Tarefa, Grupo, grupo_usuario, Frequencia, AvaliacaoProjeto, Empresa, Turma, turma_aluno, turma_mentor, turma_curso, CheckinAula
+from models import db, Usuario, Curso, Acompanhamento, SessaoMentoria, FeedbackSessao, QADuvida, HistoricoProgresso, HistoricoSenha, SegurancaUsuario, Projeto, Tarefa, Grupo, Frequencia, AvaliacaoProjeto, Empresa, Turma, turma_aluno, CheckinAula
 import os
-import time
 
 # Importações para Upload de Arquivos
 import os
-from werkzeug.utils import secure_filename
 
 
 # Inicializando o aplicativo Flask (o "motor" do nosso site)
@@ -113,7 +115,6 @@ PERFIS_GESTAO_LOGOS = ['Administrador', 'Mentor Administrador']                 
 PERFIS_GESTAO_TRILHA_TCC = ['Administrador', 'Mentor Administrador']
 PERFIS_ADMINISTRACAO_SISTEMA = ['Administrador']                                       # parâmetros, perfis, banco, backups, identidade e agentes
 PERFIS_USAM_ASSISTENTE = ['Administrador']                                             # Assistente da Plataforma (chat da base de conhecimento)
-PERFIS_DECIDEM_SOLICITACOES = ['Mentor Administrador']                                 # aprova ou recusa os pedidos de mentoria
 PERFIS_REGISTRAM_FREQUENCIA = ['Aluno', 'Mentor', 'Professor']                        # registro de presença diária obrigatório
 PERFIS_GESTORES_DE_TURMA = ['Administrador', 'Admin B2B']                             # podem ser o gestor de uma turma
 PERFIS_GESTAO_ENTREGAS_TCC = ['Administrador', 'Mentor Administrador']                # enviam a entrega por qualquer projeto
@@ -130,7 +131,6 @@ DURACAO_MINIMA_ATIVIDADE_MIN = 10         # atividade extra
 DURACAO_MINIMA_REUNIAO_MIN = 5
 DURACAO_MAXIMA_EVENTO_MIN = 12 * 60       # atividade extra e reunião
 CICLO_AVALIACAO_MAXIMO_DIAS = 90
-RETENCAO_BACKUP_MAXIMA = 365              # cópias guardadas por agendamento de backup
 
 
 # Quem responde às dúvidas do Q&A do Acompanhamento e recebe o aviso no sino (só dos próprios alunos)
@@ -153,13 +153,13 @@ def injetar_notificacoes_qa():
         notifs_qa = []
     elif current_user.tipo_usuario == 'Aluno':
         notifs_qa = QADuvida.query.join(Acompanhamento).filter(
-            QADuvida.lida_pelo_aluno == False,
+            QADuvida.lida_pelo_aluno == db.false(),
             Acompanhamento.aluno_id == current_user.id
         ).all()
     elif current_user.tipo_usuario in PERFIS_DUVIDAS_ACOMPANHAMENTO:
         # Dúvidas do Acompanhamento vão para o professor(a) do aluno (não para o mentor)
         notifs_qa = QADuvida.query.join(Acompanhamento).join(Usuario, Acompanhamento.aluno_id == Usuario.id).filter(
-            QADuvida.lida_pelo_mentor == False,
+            QADuvida.lida_pelo_mentor == db.false(),
             Usuario.mentores.any(id=current_user.id)
         ).all()
     elif current_user.tipo_usuario in PERFIS_VEEM_TODAS_DUVIDAS:
@@ -192,7 +192,7 @@ def injetar_notificacoes_qa():
         notifs_fb = []
     elif current_user.tipo_usuario == 'Aluno':
         notifs_fb = FeedbackSessao.query.join(SessaoMentoria).filter(
-            FeedbackSessao.lida_pelo_aluno == False,
+            FeedbackSessao.lida_pelo_aluno == db.false(),
             SessaoMentoria.aluno_id == current_user.id
         ).all()
     else:
@@ -259,10 +259,10 @@ def injetar_notificacoes_qa():
 # ===========================================================================
 # SECRET_KEY (variável de ambiente ou instance/.secret_key), cookies, CSRF, cabeçalhos, limite de requisições
 # e de upload: tudo em seguranca_web.py (achados dos Agentes de Segurança)
-import seguranca_web
 from seguranca_web import voltar
 seguranca_web.configurar_seguranca(
     app, lambda texto: tt(texto, current_user.idioma if current_user.is_authenticated else session.get('idioma', 'pt')))
+logs_estruturados.ligar_no_app(app)  # id da requisição e uma linha de log por requisição
 # Banco de dados: DATABASE_URL (arquivo .env ou variável de ambiente) escolhe o motor, sem mudar o código.
 #   SQLite (padrão, desenvolvimento):  sqlite:///mentoria.db  (arquivo em instance/)
 #   MySQL / MariaDB:                   mysql+pymysql://usuario:senha@localhost:3306/mentoria?charset=utf8mb4
@@ -277,6 +277,15 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 # INICIALIZANDO AS EXTENSÕES
 # ===========================================================================
 db.init_app(app)
+
+# Sondas de saúde: /healthz (processo vivo) e /readyz (banco e demais serviços de apoio respondendo)
+import saude
+app.register_blueprint(saude.bp)
+saude.registrar('banco', saude.verificar_banco(db))
+if os.environ.get('REDIS_URL'):
+    saude.registrar('redis', seguranca_web.verificar_redis)
+if (os.environ.get('ARMAZENAMENTO') or 'local').lower() == 's3':
+    saude.registrar('arquivos', lambda: guarda_arquivos().verificar())
 # Versões da estrutura do banco (Flask-Migrate / Alembic): migrations/. render_as_batch deixa o SQLite alterar colunas.
 from flask_migrate import Migrate
 migrate = Migrate(app, db, directory=os.path.join(app.root_path, 'migrations'), render_as_batch=True)
@@ -300,8 +309,6 @@ def load_user(user_id):
         return usuario
     return None
 
-from flask import render_template, request, redirect, url_for, flash
-from flask_login import login_user, logout_user, login_required, current_user
 
 # ===========================================================================
 # ROTAS (PÁGINAS DO SISTEMA)
@@ -356,10 +363,11 @@ def exigir_troca_de_senha():
         return redirect(url_for('trocar_senha_obrigatoria'))
 
 
-# Política de senha forte: o tamanho mínimo vem de Administração › Parâmetros de regras (senha_min_caracteres)
+# Política de senha forte: o tamanho mínimo vem de Sistema › Parâmetros de regras (senha_min_caracteres)
 from regras_negocio import padrao_senha_forte, regra
 PADRAO_EMAIL = r'^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$'
 PERFIS_GESTAO_PROJETO = ['Administrador', 'Mentor Administrador']
+PERFIS_REDEFINEM_MFA = ['Administrador']   # apaga o MFA de alguém (celular perdido): a pessoa configura de novo no login
 
 
 def gerar_senha_provisoria():
@@ -381,6 +389,287 @@ def pode_atribuir_nivel(usuario_logado, tipo_usuario):
 def pode_mexer_no_projeto(usuario, projeto):
     """Tarefas e exclusão do projeto: membros do grupo do projeto e a gestão (nunca outro grupo)."""
     return projeto is not None and (usuario.tipo_usuario in PERFIS_GESTAO_PROJETO or usuario in membros_do_projeto(projeto))
+
+
+import autenticacao  # noqa: E402  (MFA, primeiro acesso e acesso de emergência)
+import time as _tempo  # noqa: E402
+
+# Login pelo Google (SSO): só e-mail verificado de quem JÁ tem cadastro; usa o mesmo client_secret.json e o mesmo
+# endereço de retorno (/oauth2callback) da Agenda e do Gmail.
+ESCOPOS_LOGIN_GOOGLE = ['openid', 'https://www.googleapis.com/auth/userinfo.email']
+
+
+def login_google_disponivel():
+    return os.path.exists(ambiente.arquivo_client_secret_google())
+
+
+def primeiro_acesso_disponivel():
+    """Banco sem Administrador ativo: a tela de login oferece o primeiro acesso (o código vai para o log do servidor)."""
+    try:
+        return autenticacao.garantir_codigo_primeiro_acesso(app.logger)
+    except Exception as erro:
+        db.session.rollback()
+        app.logger.warning("Primeiro acesso: não foi possível conferir os Administradores (%s)", erro)
+        return False
+
+
+@app.context_processor
+def _contexto_login():
+    return {'login_google_disponivel': login_google_disponivel, 'primeiro_acesso_disponivel': primeiro_acesso_disponivel}
+
+
+def concluir_login(usuario):
+    """Último passo de todo login (senha, MFA ou Google): sessão aberta e as mesmas regras de antes do painel."""
+    session.pop('mfa_pendente', None)
+    session.pop('mfa_configuracao', None)
+    usuario.tentativas_login = 0
+    usuario.ultimo_acesso = datetime.now()
+    db.session.commit()
+    login_user(usuario)
+    # Regra A: Força troca de senha
+    if getattr(usuario, 'forcar_troca_senha', False):
+        flash('Por medida de segurança, defina uma nova senha definitiva.', 'warning')
+        return redirect(url_for('trocar_senha_obrigatoria'))
+    # Regra B: Força cadastrar as perguntas de segurança
+    if not SegurancaUsuario.query.filter_by(usuario_id=usuario.id).first():
+        flash('Ação Necessária: Configure suas 3 perguntas de recuperação de conta.', 'info')
+        return redirect(url_for('cadastrar_perguntas'))
+    return redirect(url_for('dashboard'))
+
+
+def iniciar_segundo_fator(usuario, origem):
+    """Senha (ou Google) conferida: a sessão ainda NÃO está aberta; falta o código do app autenticador."""
+    session.pop('mfa_configuracao', None)
+    session['mfa_pendente'] = {'id': usuario.id, 'desde': _tempo.time(), 'origem': origem, 'erros': 0}
+    return redirect(url_for('verificar_mfa'))
+
+
+def _sair_do_mfa(mensagem, categoria='warning'):
+    session.pop('mfa_pendente', None)
+    session.pop('mfa_configuracao', None)
+    flash(tt(mensagem, session.get('idioma', 'pt')), categoria)
+    return redirect(url_for('login'))
+
+
+@app.route('/mfa', methods=['GET', 'POST'])
+def verificar_mfa():
+    """Segundo fator do login: confere o código do app (ou um código de recuperação). Quem ainda não tem MFA e é
+    obrigado a usar configura aqui mesmo: lê o QR code, digita o código e guarda os códigos de recuperação."""
+    pendente = session.get('mfa_pendente')
+    if not autenticacao.segredo_da_sessao_valido(pendente):
+        return _sair_do_mfa('O tempo para digitar o código acabou. Entre de novo com a sua senha.')
+    usuario = db.session.get(Usuario, pendente.get('id'))
+    if not usuario or usuario.status in ('Bloqueado', 'Desistente'):
+        return _sair_do_mfa('Entre de novo com a sua senha.')
+    idioma = session.get('idioma', 'pt')
+    segredo_app = app.config['SECRET_KEY']
+
+    if pendente.get('confirmado'):           # acabou de configurar e guardou os códigos: entra
+        return concluir_login(usuario)
+
+    if usuario.mfa_ativo:
+        segredo = autenticacao.decifrar_segredo(usuario.mfa_segredo, segredo_app)
+        if request.method == 'POST':
+            codigo = request.form.get('codigo', '')
+            por_recuperacao = request.form.get('modo') == 'recuperacao'
+            if por_recuperacao:
+                aceito = autenticacao.usar_codigo_recuperacao(usuario, codigo)
+            else:
+                passo = autenticacao.conferir_totp(segredo, codigo, usuario.mfa_ultimo_passo, desvio=usuario.mfa_desvio) if segredo else None
+                aceito = passo is not None
+                if aceito:
+                    usuario.mfa_ultimo_passo = passo
+                    usuario.mfa_desvio = passo - autenticacao.passo_atual()   # acompanha o relógio (acertado ou não)
+            if aceito:
+                db.session.commit()
+                if por_recuperacao:
+                    flash(tt('Código de recuperação usado. Restam {n}.', idioma).replace('{n}', str(autenticacao.codigos_restantes(usuario))), 'info')
+                return concluir_login(usuario)
+            pendente['erros'] = int(pendente.get('erros', 0)) + 1
+            session['mfa_pendente'] = pendente
+            app.logger.info("MFA: código recusado para o usuário %s (%s de %s)", usuario.id, pendente['erros'], autenticacao.TENTATIVAS_MFA)
+            if pendente['erros'] >= autenticacao.TENTATIVAS_MFA:
+                usuario.tentativas_login = (usuario.tentativas_login or 0) + 1
+                db.session.commit()
+                return _sair_do_mfa('Muitos códigos errados. Entre de novo com a sua senha.', 'danger')
+            flash(tt('Código inválido ou já usado. Confira o app e tente de novo.', idioma), 'danger')
+        return render_template('mfa.html', modo='verificar', usuario=usuario, segredo_ilegivel=segredo is None)
+
+    # Configuração (MFA obrigatório e ainda não ativado): o mesmo QR code vale até a ativação
+    segredo = autenticacao.segredo_em_configuracao(usuario, segredo_app)
+    db.session.commit()
+    if request.method == 'POST':
+        passo = autenticacao.conferir_totp(segredo, request.form.get('codigo', ''), janela=autenticacao.JANELA_ATIVACAO)
+        if passo is not None:
+            codigos = autenticacao.ativar(usuario, segredo, segredo_app, passo)
+            db.session.commit()
+            if passo != autenticacao.passo_atual():
+                app.logger.warning("MFA: o relógio do celular do usuário %s está %+d s do relógio do servidor (compensado). "
+                                   "Confira se o relógio do servidor está sincronizado.", usuario.id,
+                                   (passo - autenticacao.passo_atual()) * autenticacao.PASSO_SEGUNDOS)
+            pendente['confirmado'] = True
+            session['mfa_pendente'] = pendente
+            app.logger.info("MFA ativado pelo usuário %s", usuario.id)
+            return render_template('mfa.html', modo='codigos', usuario=usuario, codigos=codigos)
+        flash(tt('O código não confere. Confira se o relógio do celular está certo e digite o código que aparece agora.', idioma), 'danger')
+    uri = autenticacao.uri_otpauth(segredo, usuario.email, autenticacao.nome_emissor())
+    return render_template('mfa.html', modo='configurar', usuario=usuario, qr=autenticacao.qr_svg(uri),
+                           segredo_texto=' '.join(segredo[i:i + 4] for i in range(0, len(segredo), 4)))
+
+
+@app.route('/primeiro-acesso', methods=['GET', 'POST'])
+def primeiro_acesso():
+    """Banco sem Administrador ativo (instalação nova, mudança de servidor): cria o primeiro com o código de uso único
+    que só quem tem acesso ao servidor vê. Existindo um Administrador, a tela não existe."""
+    if current_user.is_authenticated or not primeiro_acesso_disponivel():
+        return redirect(url_for('login'))
+    idioma = session.get('idioma', 'pt')
+    if request.method == 'POST':
+        codigo = request.form.get('codigo', '')
+        nome = (request.form.get('nome') or '').strip()
+        email = (request.form.get('email') or '').strip().lower()
+        senha = request.form.get('senha') or ''
+        erro = None
+        if not autenticacao.conferir_codigo_primeiro_acesso(codigo):
+            erro = 'Código de primeiro acesso inválido ou vencido. Veja o log do servidor ou gere outro com: flask --app app primeiro-acesso'
+            app.logger.warning("Primeiro acesso: código recusado")
+        elif not nome or not re.match(PADRAO_EMAIL, email):
+            erro = 'Informe o nome e um e-mail válido.'
+        elif not re.match(padrao_senha_forte(), senha):
+            erro = f"A senha deve ter no mínimo {regra('senha_min_caracteres')} caracteres (maiúsculas, minúsculas, números e especiais)."
+        elif senha != request.form.get('senha_confirmacao'):
+            erro = 'A confirmação não é igual à senha.'
+        elif Usuario.query.filter(db.func.lower(Usuario.email) == email).first():
+            erro = 'Já existe uma conta com este e-mail. Para devolver o acesso a ela, use no servidor: flask --app app admin-emergencia --email ' + email
+        if erro:
+            flash(tt(erro, idioma), 'danger')
+            return render_template('primeiro_acesso.html', nome=nome, email=email)
+        hash_senha = bcrypt.generate_password_hash(senha).decode('utf-8')
+        admin = Usuario(nome=nome, email=email, senha=hash_senha, tipo_usuario='Administrador', status='Ativo',  # regra-nomeada: ok (perfil-alvo é dado)
+                        forcar_troca_senha=False, data_ultima_troca_senha=datetime.utcnow(), criado_por='Primeiro acesso')
+        db.session.add(admin)
+        db.session.flush()
+        db.session.add(HistoricoSenha(usuario_id=admin.id, senha_hash=hash_senha))
+        db.session.commit()
+        autenticacao.encerrar_primeiro_acesso()
+        app.logger.warning("Primeiro acesso: Administrador %s criado pela tela de primeiro acesso", admin.id)
+        flash(tt('Administrador criado. Entre com o e-mail e a senha que você acabou de definir.', idioma), 'success')
+        return redirect(url_for('login'))
+    return render_template('primeiro_acesso.html', nome='', email='')
+
+
+@app.route('/login/google')
+def login_google():
+    if current_user.is_authenticated:
+        return redirect(url_for('login'))
+    if not login_google_disponivel():
+        flash(tt('O login pelo Google não está configurado nesta instalação.', session.get('idioma', 'pt')), 'warning')
+        return redirect(url_for('login'))
+    flow = Flow.from_client_secrets_file(ambiente.arquivo_client_secret_google(), scopes=ESCOPOS_LOGIN_GOOGLE,
+                                         redirect_uri=url_for('oauth2callback', _external=True))
+    endereco, state = flow.authorization_url(prompt='select_account')
+    session['state'] = state
+    session['code_verifier'] = flow.code_verifier
+    session['oauth_destino'] = 'login'
+    return redirect(endereco)
+
+
+def _client_id_google():
+    import json as _json
+    with open(ambiente.arquivo_client_secret_google(), encoding='utf-8') as f:
+        dados = _json.load(f)
+    return (dados.get('web') or dados.get('installed') or {}).get('client_id')
+
+
+def _retorno_login_google():
+    """Volta do Google no login: confere a assinatura do id_token, o e-mail verificado e o cadastro."""
+    from google.oauth2 import id_token as google_id_token
+    from google.auth.transport import requests as google_requests
+    idioma = session.get('idioma', 'pt')
+    flow = Flow.from_client_secrets_file(ambiente.arquivo_client_secret_google(), scopes=ESCOPOS_LOGIN_GOOGLE,
+                                         state=session.pop('state', None), redirect_uri=url_for('oauth2callback', _external=True))
+    flow.code_verifier = session.pop('code_verifier', None)
+    try:
+        flow.fetch_token(authorization_response=request.url)
+        info = google_id_token.verify_oauth2_token(flow.credentials.id_token, google_requests.Request(), _client_id_google())
+    except Exception as erro:
+        app.logger.warning("Login pelo Google não concluído: %s: %s", type(erro).__name__, erro)
+        flash(tt('Não foi possível entrar com o Google. Tente de novo ou use o e-mail e a senha.', idioma), 'warning')
+        return redirect(url_for('login'))
+    return _entrar_com_conta_google(info)
+
+
+def _entrar_com_conta_google(info):
+    """Conta Google já conferida (id_token válido): entra quem tem cadastro com o mesmo e-mail verificado."""
+    idioma = session.get('idioma', 'pt')
+    email = (info.get('email') or '').strip().lower()
+    usuario = Usuario.query.filter(db.func.lower(Usuario.email) == email).first() if email and info.get('email_verified') else None
+    if usuario and (conta_de_teste_bloqueada(usuario.email) or autenticacao.conta_de_teste(usuario.email)):
+        usuario = None
+    if not usuario:
+        app.logger.info("Login pelo Google recusado: conta sem cadastro na plataforma")
+        flash(tt('Esta conta Google não tem cadastro na plataforma. Use o e-mail cadastrado ou procure a coordenação.', idioma), 'warning')
+        return redirect(url_for('login'))
+    if usuario.status == 'Bloqueado':
+        flash('Sua conta foi bloqueada por excesso de tentativas falhas. Procure a Administração.', 'danger')
+        return redirect(url_for('login'))
+    if usuario.status == 'Desistente':
+        flash('Sua participação no programa foi encerrada. Para voltar, procure a coordenação.', 'warning')
+        return redirect(url_for('login'))
+    if autenticacao.exige_mfa(usuario, 'google'):
+        return iniciar_segundo_fator(usuario, 'google')
+    return concluir_login(usuario)
+
+
+@app.cli.command('primeiro-acesso')
+def cli_primeiro_acesso():
+    """Mostra um código novo de primeiro acesso (só funciona com o banco sem Administrador ativo)."""
+    if autenticacao.ha_administrador():
+        print('Já existe Administrador ativo. Perdeu o acesso? Use: flask --app app admin-emergencia --email <e-mail>')
+        return
+    codigo = autenticacao.novo_codigo_primeiro_acesso()
+    print(f'Código de primeiro acesso (vale {autenticacao.HORAS_CODIGO_PRIMEIRO_ACESSO}h, uso único): {codigo}')
+    print("Abra a tela de login e clique em 'Configurar o primeiro acesso'.")
+
+
+@app.cli.command('admin-emergencia')
+@click.option('--email', required=True, help='E-mail do Administrador (cria se não existir).')
+@click.option('--nome', default='Administrador', help='Nome, se for criar.')
+@click.option('--promover', is_flag=True, help='Promove a Administrador uma conta existente de outro perfil.')
+def cli_admin_emergencia(email, nome, promover):
+    """Devolve o acesso de Administrador: cria a conta ou, se já existe, gera senha provisória, desbloqueia e apaga o MFA.
+    Só roda no servidor (ou no contêiner), por quem tem acesso a ele."""
+    email = email.strip().lower()
+    if not re.match(PADRAO_EMAIL, email):
+        raise click.BadParameter('e-mail inválido', param_hint='--email')
+    senha = gerar_senha_provisoria()
+    hash_senha = bcrypt.generate_password_hash(senha).decode('utf-8')
+    usuario = Usuario.query.filter(db.func.lower(Usuario.email) == email).first()
+    if usuario and usuario.tipo_usuario != 'Administrador' and not promover:  # regra-nomeada: ok (perfil-alvo é dado)
+        print(f'A conta {email} é do perfil {usuario.tipo_usuario}. Para torná-la Administrador, repita com --promover.')
+        return
+    if usuario:
+        usuario.tipo_usuario = 'Administrador'  # regra-nomeada: ok (perfil-alvo é dado)
+        usuario.perfil_personalizado_id = None
+        acao = 'com acesso devolvido'
+    else:
+        usuario = Usuario(nome=nome.strip() or 'Administrador', email=email, tipo_usuario='Administrador',  # regra-nomeada: ok (perfil-alvo é dado)
+                          criado_por='Acesso de emergência')
+        db.session.add(usuario)
+        acao = 'criado'
+    usuario.senha = hash_senha
+    usuario.status = 'Ativo'
+    usuario.tentativas_login = 0
+    usuario.forcar_troca_senha = True
+    usuario.data_ultima_troca_senha = datetime.utcnow()
+    autenticacao.redefinir(usuario)
+    db.session.commit()
+    autenticacao.encerrar_primeiro_acesso()
+    app.logger.warning("Acesso de emergência: Administrador %s %s pela linha de comando", usuario.id, acao)
+    print('-' * 72)
+    print(f' Administrador {acao}\n   Login: {email}\n   Senha provisória: {senha}')
+    print(' Anote agora: ela não fica gravada. No login o sistema pede uma senha nova e a configuração do MFA.')
+    print('-' * 72)
 
 
 @app.route('/', methods=['GET', 'POST'])
@@ -421,27 +710,13 @@ def login():
                 flash('Sua participação no programa foi encerrada. Para voltar, procure a coordenação.', 'warning')
                 return render_template('index.html')
 
-            # Se a senha estiver correta
+            # Se a senha estiver correta: segundo fator (MFA) quando exigido; senão entra direto
             if bcrypt.check_password_hash(usuario.senha, senha_digitada):
-                # Zera as falhas e loga o usuário
                 usuario.tentativas_login = 0
-                usuario.ultimo_acesso = datetime.now()
                 db.session.commit()
-                login_user(usuario)
-                
-                # Regra A: Força troca de senha
-                if getattr(usuario, 'forcar_troca_senha', False):
-                    flash('Por medida de segurança, defina uma nova senha definitiva.', 'warning')
-                    return redirect(url_for('trocar_senha_obrigatoria'))
-                
-                # Regra B: Força cadastrar as perguntas de segurança
-                tem_perguntas = SegurancaUsuario.query.filter_by(usuario_id=usuario.id).first()
-                if not tem_perguntas:
-                    flash('Ação Necessária: Configure suas 3 perguntas de recuperação de conta.', 'info')
-                    return redirect(url_for('cadastrar_perguntas'))
-
-                # Passou por todas as regras, vai pro painel
-                return redirect(url_for('dashboard'))
+                if autenticacao.exige_mfa(usuario, 'senha'):
+                    return iniciar_segundo_fator(usuario, 'senha')
+                return concluir_login(usuario)
             
             # Se a senha estiver errada
             else:
@@ -522,7 +797,6 @@ def desativar_tour():
 # ---------------------------------------------------------
 # Rota do Painel Interno (Dashboard e Indicadores)
 # ---------------------------------------------------------
-from datetime import datetime
 import re
 import json
 
@@ -596,6 +870,18 @@ def dashboard():
 
     dict_evolucao = {}
     dict_radar = {}
+    agora_painel = datetime.now()
+    # Histórico de progresso de todas as matrículas visíveis numa consulta só (não uma por matrícula)
+    historico_por_acomp = {}
+    ids_acomp = [a.id for a in acompanhamentos]
+    for lote in range(0, len(ids_acomp), 500):
+        for h in HistoricoProgresso.query.filter(HistoricoProgresso.acompanhamento_id.in_(ids_acomp[lote:lote + 500])) \
+                .order_by(HistoricoProgresso.data_registro, HistoricoProgresso.id).all():
+            historico_por_acomp.setdefault(h.acompanhamento_id, []).append(h)
+
+    def mes_do(quando):
+        chave = (quando or agora_painel).strftime('%m/%Y')
+        return dict_evolucao.setdefault(chave, {'horas': 0, 'iniciados': 0, 'cursos_finalizados': 0})
     # Dados extras para os gráficos personalizáveis do painel
     contagem_status, carga_por_tipo, progresso_por_aluno, progresso_por_curso = {}, {}, {}, {}
 
@@ -649,14 +935,25 @@ def dashboard():
                 'risco': risco
             })
 
-        data_base = getattr(a, 'data_inicio', None) or getattr(a, 'data_criacao', None) or datetime.utcnow()
-        mes_ano = data_base.strftime('%m/%Y')
-        if mes_ano not in dict_evolucao:
-            dict_evolucao[mes_ano] = {'horas': 0, 'cursos_finalizados': 0}
-        
-        dict_evolucao[mes_ano]['horas'] += (curso.carga_horaria or 0)
+        # Linha do Tempo de Aprendizado, mês a mês:
+        # - horas estudadas = carga horária × o que o progresso avançou naquele mês (histórico de progresso);
+        #   o avanço sem histórico (registros antigos) entra no mês de início;
+        # - cursos iniciados = matrículas pelo mês de início; cursos concluídos = pelo mês em que chegou a 100%.
+        carga = curso.carga_horaria or 0
+        historico = historico_por_acomp.get(a.id, [])
+        inicio = a.data_inicio or (historico[0].data_registro if historico else None) or agora_painel
+        mes_do(inicio)['iniciados'] += 1
+        alcancado, concluido_em = 0, None
+        for h in historico:
+            if (h.percentual or 0) > alcancado:
+                mes_do(h.data_registro or inicio)['horas'] += carga * ((h.percentual or 0) - alcancado) / 100
+                alcancado = h.percentual or 0
+            if (h.percentual or 0) >= 100 and concluido_em is None:
+                concluido_em = h.data_registro
+        if percentual > alcancado:
+            mes_do(inicio)['horas'] += carga * (percentual - alcancado) / 100
         if a.status == 'Finalizado':
-            dict_evolucao[mes_ano]['cursos_finalizados'] += 1
+            mes_do(concluido_em or a.data_termino or inicio)['cursos_finalizados'] += 1
 
         tipo_curso = getattr(curso, 'tipo', 'Outro')
         if tipo_curso not in dict_radar:
@@ -677,9 +974,11 @@ def dashboard():
     except (ValueError, TypeError):
         meses_ordenados = list(dict_evolucao.keys())
 
+    evolucao_iniciados = []
     for mes in meses_ordenados:
         evolucao_labels.append(mes)
-        evolucao_horas.append(dict_evolucao[mes]['horas'])
+        evolucao_horas.append(round(dict_evolucao[mes]['horas'], 1))
+        evolucao_iniciados.append(dict_evolucao[mes]['iniciados'])
         evolucao_cursos.append(dict_evolucao[mes]['cursos_finalizados'])
 
     for tipo, dados in dict_radar.items():
@@ -750,6 +1049,7 @@ def dashboard():
 
     fontes_graficos = montar_fontes_painel(current_user, current_user.idioma, {
         'evolucao_labels': evolucao_labels, 'evolucao_horas': evolucao_horas, 'evolucao_cursos': evolucao_cursos,
+        'evolucao_iniciados': evolucao_iniciados,
         'radar_labels': radar_labels, 'radar_valores': radar_valores, 'contagem_status': contagem_status,
         'saudavel': contador_saudavel, 'atencao': contador_atencao, 'risco': contador_risco,
         'com_certificado': finalizados_com_certificado, 'sem_certificado': finalizados_sem_certificado,
@@ -1011,20 +1311,10 @@ def gerenciar_usuarios():
         flash("Usuário cadastrado com sucesso!", "success")
         return redirect(url_for('gerenciar_usuarios'))
     
-    lista_usuarios = Usuario.query.order_by(Usuario.nome).all()
-    lista_mentores = Usuario.query.filter(Usuario.tipo_usuario.in_(PERFIS_ORIENTADORES)).all()
-
     # Busca todos os dados para montar a tela de Cadastros
     usuarios = Usuario.query.order_by(Usuario.nome).all()
     mentores = Usuario.query.filter(Usuario.tipo_usuario.in_(PERFIS_ORIENTADORES)).all()
-    solicitacoes = SolicitacaoMentoria.query.order_by(SolicitacaoMentoria.data_solicitacao.desc()).all()
-
-
-    # Puxa os dados da URL caso o admin tenha clicado em "Aprovar"
-    fill_nome = request.args.get('fill_nome', '')
-    fill_email = request.args.get('fill_email', '')
-
-    return render_template('admin_usuarios.html', usuarios=usuarios, mentores=mentores, solicitacoes=solicitacoes, fill_nome=fill_nome, fill_email=fill_email, calcular_match=calcular_match_inteligente)
+    return render_template('admin_usuarios.html', usuarios=usuarios, mentores=mentores, calcular_match=calcular_match_inteligente)
     
 # ---------------------------------------------------------
 # Rota de Edição de Usuários (AGORA COM MÚLTIPLOS MENTORES)
@@ -1068,6 +1358,9 @@ def editar_usuario(id):
         # NOVO: Apaga as perguntas de segurança do banco se a caixa vermelha foi marcada
         if request.form.get('resetar_perguntas') == 'True':
             SegurancaUsuario.query.filter_by(usuario_id=usuario.id).delete()
+        if request.form.get('redefinir_mfa') == 'True' and current_user.tipo_usuario in PERFIS_REDEFINEM_MFA:
+            autenticacao.redefinir(usuario)
+            app.logger.info("MFA do usuário %s redefinido pelo usuário %s", usuario.id, current_user.id)
         usuario.perfil_aluno = request.form.get('perfil_aluno')
         usuario.objetivo_principal = request.form.get('objetivo_principal')
         usuario.expectativa_mentoria = request.form.get('expectativa_mentoria')
@@ -1151,8 +1444,36 @@ def editar_curso(id):
     return redirect(url_for('gerenciar_turmas'))
 
 
-app.config['UPLOAD_FOLDER'] = os.path.join(app.root_path, 'uploads')
-os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+app.config['UPLOAD_FOLDER'] = os.environ.get('PASTA_UPLOADS') or os.path.join(app.root_path, 'uploads')
+
+# Arquivos enviados: disco local (padrão) ou bucket S3 (ARMAZENAMENTO=s3), sempre por chaves relativas como as que
+# já estão no banco ('tcc/x.pdf', 'aulas/y.mp4'). Nenhuma pasta é criada ao importar: o contêiner roda com o sistema
+# de arquivos só de leitura (armazenamento.py).
+import armazenamento
+
+
+def guarda_arquivos():
+    return armazenamento.atual()
+
+
+def chave_em(pasta, nome):
+    """'pasta/nome' com o nome reduzido ao último trecho (um nome vindo do banco nunca sai da pasta)."""
+    nome = os.path.basename((nome or '').replace('\\', '/'))
+    return f"{pasta}/{nome}" if pasta and nome else nome
+
+
+def nome_unico(nome_enviado):
+    """Nome seguro e único para um arquivo enviado: anexos com o mesmo nome de pessoas diferentes não se sobrescrevem."""
+    return f"{secrets.token_hex(4)}_{secure_filename(nome_enviado) or 'arquivo'}"
+
+
+def tamanho_do_envio(arquivo):
+    """Tamanho do arquivo enviado sem gravá-lo (o ponteiro volta ao começo)."""
+    fluxo = arquivo.stream
+    fluxo.seek(0, os.SEEK_END)
+    tamanho = fluxo.tell()
+    fluxo.seek(0)
+    return tamanho
 
 
 # ==============================================================================
@@ -1168,20 +1489,18 @@ PERFIS_GESTAO_CURSOS = ['Administrador', 'Mentor Administrador', 'Admin B2B']
 app.jinja_env.filters['texto_aula'] = conteudo_curso.texto_em_html
 
 
-def _caminho_aula(nome):
+def _chave_aula(nome):
+    """Chave do vídeo/material da aula, só se o arquivo existir."""
     if not nome:
         return None
-    caminho = os.path.realpath(os.path.join(PASTA_AULAS, nome))
-    return caminho if caminho.startswith(os.path.realpath(PASTA_AULAS) + os.sep) and os.path.isfile(caminho) else None
+    chave = chave_em('aulas', nome)
+    return chave if guarda_arquivos().existe(chave) else None
 
 
 def _apagar_arquivo_aula(nome):
-    caminho = _caminho_aula(nome)
-    if caminho:
-        try:
-            os.remove(caminho)
-        except OSError:
-            app.logger.warning("Não consegui apagar o arquivo da aula %s", caminho)
+    chave = _chave_aula(nome)
+    if chave and not guarda_arquivos().apagar(chave):
+        app.logger.warning("Não consegui apagar o arquivo da aula %s", chave)
 
 
 def apagar_conteudo_do_curso(curso_id):
@@ -1203,15 +1522,12 @@ def _salvar_arquivo_aula(arquivo, aula, prefixo, extensoes):
     extensao = arquivo.filename.rsplit('.', 1)[-1].lower() if '.' in (arquivo.filename or '') else ''
     if extensao not in extensoes:
         raise ValueError('formato')
-    os.makedirs(PASTA_AULAS, exist_ok=True)
     nome_salvo = f"{prefixo}_{aula.curso_id}_{secrets.token_hex(8)}.{extensao}"
-    caminho = os.path.join(PASTA_AULAS, nome_salvo)
-    arquivo.save(caminho)
-    tamanho = os.path.getsize(caminho)
+    tamanho = tamanho_do_envio(arquivo)
     limite = int(regra('video_aula_limite_mb')) * 1024 * 1024
     if tamanho == 0 or tamanho > limite:
-        os.remove(caminho)
         raise ValueError('vazio' if tamanho == 0 else 'grande')
+    guarda_arquivos().salvar(chave_em('aulas', nome_salvo), arquivo)
     return nome_salvo, tamanho
 
 
@@ -1283,7 +1599,6 @@ def _gerar_testes(aula_ids, usuario_id, usar_ia):
 
 
 def _gerar_testes_em_segundo_plano(aula_ids, usuario_id):
-    import threading
 
     def trabalho():
         with app.app_context():
@@ -1577,8 +1892,8 @@ def midia_aula(aula_id, tipo):
     aula = db.session.get(AulaCurso, aula_id)
     if not aula or tipo not in ('video', 'material') or not _pode_ver_aulas(current_user, aula.curso_id):
         return ('', 404)
-    caminho = _caminho_aula(aula.video_arquivo if tipo == 'video' else aula.material_arquivo)
-    if not caminho:
+    chave = _chave_aula(aula.video_arquivo if tipo == 'video' else aula.material_arquivo)
+    if not chave:
         return ('', 404)
     if tipo == 'material':
         if current_user.tipo_usuario == 'Aluno':
@@ -1593,8 +1908,8 @@ def midia_aula(aula_id, tipo):
                     db.session.commit()
                     if concluiu:
                         _avisar_conclusao(registro)
-        return send_file(caminho, as_attachment=True, download_name=aula.material_nome or os.path.basename(caminho))
-    resposta = send_file(caminho, mimetype=mimetypes.guess_type(caminho)[0] or 'video/mp4', conditional=True)
+        return guarda_arquivos().resposta(chave, como_anexo=True, nome_download=aula.material_nome or os.path.basename(chave))
+    resposta = guarda_arquivos().resposta(chave, mimetype=mimetypes.guess_type(chave)[0] or 'video/mp4')
     resposta.headers['Content-Disposition'] = 'inline'
     resposta.headers['Cache-Control'] = 'private, no-store'
     return resposta
@@ -1764,8 +2079,6 @@ def teste_aula(acomp_id, aula_id):
 @login_required
 def acompanhamento():
     from datetime import datetime, timedelta, timezone
-    from werkzeug.utils import secure_filename
-    import os
 
     if request.method == 'POST':
         # --- EXCLUIR MATERIAIS DE APOIO ---
@@ -1782,15 +2095,11 @@ def acompanhamento():
                     if mat in materiais_para_excluir:
                         mat_parts = mat.split('::')
                         nome_arquivo = mat_parts[1] if len(mat_parts) > 1 else mat_parts[0]
-                        try:
-                            caminho_arquivo = os.path.join(app.config['UPLOAD_FOLDER'], nome_arquivo)
-                            if os.path.exists(caminho_arquivo):
-                                os.remove(caminho_arquivo)
-                        except Exception:
-                            pass
+                        if not guarda_arquivos().apagar(chave_em('', nome_arquivo)):
+                            app.logger.warning("Material de apoio não encontrado para apagar: %s", nome_arquivo)
                     else:
                         materiais_restantes.append(mat)
-                
+
                 registro.material_apoio = '|'.join(materiais_restantes) if materiais_restantes else None
                 db.session.commit()
                 flash('Materiais excluídos permanentemente.', 'success')
@@ -1886,17 +2195,15 @@ def acompanhamento():
                     status = 'Finalizado'
                 
                 if tem_arquivo_novo:
-                    filename = secure_filename(arquivo.filename)
-                    caminho_arquivo = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-                    arquivo.save(caminho_arquivo)
+                    filename = nome_unico(arquivo.filename)
+                    guarda_arquivos().salvar(filename, arquivo)
                     regstro.certificado_anexado = True
                     regstro.certificado = filename
                 
                 arq_apoio = request.files.get('material_apoio')
                 if arq_apoio and arq_apoio.filename != '':
-                    filename_apoio = secure_filename(arq_apoio.filename)
-                    caminho_apoio = os.path.join(app.config['UPLOAD_FOLDER'], filename_apoio)
-                    arq_apoio.save(caminho_apoio)
+                    filename_apoio = nome_unico(arq_apoio.filename)
+                    guarda_arquivos().salvar(filename_apoio, arq_apoio)
                     
                     autor_tag = 'Aluno' if current_user.tipo_usuario == 'Aluno' else 'Mentor'
                     arquivo_carimbado = f"{autor_tag}::{filename_apoio}"
@@ -1914,8 +2221,10 @@ def acompanhamento():
                 if current_user.tipo_usuario != 'Aluno':
                     nota_tecnica = request.form.get('nota_tecnica')
                     nota_postura = request.form.get('nota_postura')
-                    if nota_tecnica: regstro.nota_tecnica = float(nota_tecnica)
-                    if nota_postura: regstro.nota_postura = float(nota_postura)
+                    if nota_tecnica:
+                        regstro.nota_tecnica = float(nota_tecnica)
+                    if nota_postura:
+                        regstro.nota_postura = float(nota_postura)
 
                 novo_percentual_mentor = request.form.get('percentual_mentor')
                 if novo_percentual_mentor is not None:
@@ -2120,7 +2429,7 @@ def acompanhamento():
         if isinstance(item, dict):
             item['ja_fez_checkin_hoje'] = ja_tem
         else:
-            setattr(item, 'ja_fez_checkin_hoje', ja_tem)
+            item.ja_fez_checkin_hoje = ja_tem
     
     return render_template('acompanhamento.html', registros=detalhes, alunos=lista_alunos, cursos=lista_cursos)
 
@@ -2244,7 +2553,8 @@ def projetos():
 # ==============================================================================
 def recalcular_progresso_projeto(projeto_id):
     projeto = db.session.get(Projeto, projeto_id)
-    if not projeto: return
+    if not projeto:
+        return
 
     # Filtra apenas as tarefas "Pai" (que não têm tarefa acima delas)
     tarefas_principais = [t for t in projeto.tarefas if t.tarefa_pai_id is None]
@@ -2351,12 +2661,8 @@ def atualizar_tarefa():
                 if mat in materiais_para_excluir:
                     mat_parts = mat.split('::')
                     nome_arquivo = mat_parts[1] if len(mat_parts) > 1 else mat_parts[0]
-                    try:
-                        caminho_arquivo = os.path.join(app.config['UPLOAD_FOLDER'], nome_arquivo)
-                        if os.path.exists(caminho_arquivo):
-                            os.remove(caminho_arquivo)
-                    except Exception:
-                        pass
+                    if not guarda_arquivos().apagar(chave_em('', nome_arquivo)):
+                        app.logger.warning("Anexo da tarefa não encontrado para apagar: %s", nome_arquivo)
                 else:
                     materiais_restantes.append(mat)
             tarefa.arquivo_anexo = '|'.join(materiais_restantes) if materiais_restantes else None
@@ -2365,10 +2671,8 @@ def atualizar_tarefa():
         arquivos = request.files.getlist('arquivos_anexos')
         for arquivo in arquivos:
             if arquivo and arquivo.filename:
-                import os
-                from werkzeug.utils import secure_filename
-                filename = secure_filename(arquivo.filename)
-                arquivo.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
+                filename = nome_unico(arquivo.filename)  # nomes iguais de pessoas diferentes não se sobrescrevem
+                guarda_arquivos().salvar(filename, arquivo)
                 
                 autor_tag = current_user.tipo_usuario
                 arquivo_carimbado = f"{autor_tag}::{filename}"
@@ -2705,7 +3009,7 @@ def ata_sessao(id):
         return redirect(url_for('sessoes'))
     resumo = (request.form.get('ata_resumo') or '').strip()[:5000]
     fontes = (request.form.get('ata_fontes') or '').strip()[:3000]
-    plano = '\n'.join(l.strip() for l in (request.form.get('ata_plano_acao') or '').splitlines() if l.strip())[:3000]
+    plano = '\n'.join(linha.strip() for linha in (request.form.get('ata_plano_acao') or '').splitlines() if linha.strip())[:3000]
     try:
         proximo = datetime.strptime(request.form.get('ata_proximo_encontro'), '%Y-%m-%d').date() if request.form.get('ata_proximo_encontro') else None
     except ValueError:
@@ -2788,12 +3092,22 @@ def acessar_upload(nome_arquivo):
             Projeto.grupo_id.in_(meus_grupos), Tarefa.arquivo_anexo.like(f"%{nome_arquivo}%")).all()
         materiais = Acompanhamento.query.filter(Acompanhamento.aluno_id == current_user.id,
                                                 Acompanhamento.material_apoio.like(f"%{nome_arquivo}%")).all()
-        dono = any(nome_arquivo in (x.arquivo_anexo or '').split('|') for x in tarefas) or \
-            any(nome_arquivo in (x.material_apoio or '').split('|') for x in materiais)
+        dono = any(nome_arquivo in _nomes_dos_anexos(x.arquivo_anexo) for x in tarefas) or \
+            any(nome_arquivo in _nomes_dos_anexos(x.material_apoio) for x in materiais)
         if not dono:
             flash("Acesso negado.", "danger")
             return redirect(url_for('dashboard'))
-    return send_from_directory(app.config['UPLOAD_FOLDER'], nome_arquivo)
+    try:
+        if not guarda_arquivos().existe(nome_arquivo):
+            return ('', 404)
+    except armazenamento.ChaveInvalida:
+        return ('', 404)
+    return guarda_arquivos().resposta(nome_arquivo)
+
+
+def _nomes_dos_anexos(campo):
+    """'Aluno::a.pdf|Mentor::b.pdf|c.pdf' → {'a.pdf', 'b.pdf', 'c.pdf'} (o carimbo de quem enviou não faz parte do nome)."""
+    return {parte.split('::', 1)[-1] for parte in (campo or '').split('|') if parte}
 
 # ---------------------------------------------------------
 # Rota de Logout (Sair do Sistema)
@@ -3088,7 +3402,6 @@ def fechar_presenca(presenca, horario_saida, automatico=False):
 @app.route('/atividades-extras')
 @login_required
 def atividades_extras():
-    from models import AtividadeExtra
     lista = atividades_extras_visiveis(current_user)
     minhas = {p.atividade_id: p for a in lista for p in a.presencas if p.usuario_id == current_user.id}
     pode_criar = current_user.tipo_usuario in PERFIS_CRIAM_ATIVIDADE_EXTRA
@@ -3313,7 +3626,7 @@ def salvar_reuniao_do_formulario(reuniao, formulario, usuario):
     # Encaminhamentos novos (linhas preenchidas no formulário)
     from models import EncaminhamentoReuniao
     for descricao, responsavel, prazo in zip(formulario.getlist('enc_descricao'), formulario.getlist('enc_responsavel'),
-                                             formulario.getlist('enc_prazo')):
+                                             formulario.getlist('enc_prazo'), strict=False):
         if descricao.strip():
             try:
                 data_prazo = datetime.strptime(prazo, "%Y-%m-%d").date() if prazo else None
@@ -3357,7 +3670,8 @@ def sincronizar_convidados_reuniao(reuniao):
     Quem sai da lista perde o link; se já tinha presença ou avaliação, fica no histórico da reunião."""
     import convites_reuniao
     from models import ConvidadoReuniao
-    chave = lambda c: (c.email or '').lower() or c.nome.strip().lower()
+    def chave(c):
+        return (c.email or '').lower() or c.nome.strip().lower()
     atuais = {chave(c): c for c in reuniao.convidados}
     for pessoa in convites_reuniao.ler_externos(reuniao.participantes_externos):
         convidado = atuais.pop(pessoa['email'] or pessoa['nome'].strip().lower(), None)
@@ -3414,8 +3728,8 @@ def tempo_investido_reuniao(reuniao):
         if c.check_out:
             somar(c.instituicao or tt('Convidados externos', current_user.idioma if current_user.is_authenticated else 'pt'),
                   c.total_minutos)
-    lista = sorted(lados.values(), key=lambda l: -l['minutos'])
-    return lista, sum(l['minutos'] for l in lista)
+    lista = sorted(lados.values(), key=lambda lado: -lado['minutos'])
+    return lista, sum(lado['minutos'] for lado in lista)
 
 
 def janela_checkin_reuniao(reuniao, agora=None):
@@ -3504,30 +3818,27 @@ EXTENSOES_GRAVACAO = {'mp4', 'm4v', 'mov', 'webm', 'mkv', 'mp3', 'm4a', 'wav', '
 PASTA_GRAVACOES = os.path.join(app.config['UPLOAD_FOLDER'], 'reunioes')
 
 
-def _caminho_gravacao(reuniao):
+def _chave_gravacao(reuniao):
     if not reuniao.gravacao_arquivo:
         return None
-    caminho = os.path.realpath(os.path.join(PASTA_GRAVACOES, reuniao.gravacao_arquivo))
-    return caminho if caminho.startswith(os.path.realpath(PASTA_GRAVACOES) + os.sep) and os.path.isfile(caminho) else None
+    chave = chave_em('reunioes', reuniao.gravacao_arquivo)
+    return chave if guarda_arquivos().existe(chave) else None
 
 
 def _enviar_gravacao(reuniao):
     import mimetypes
-    caminho = _caminho_gravacao(reuniao)
-    if not caminho:
+    chave = _chave_gravacao(reuniao)
+    if not chave:
         return ('', 404)
-    tipo = mimetypes.guess_type(caminho)[0] or 'application/octet-stream'
-    # conditional=True responde a pedidos parciais (Range): o vídeo toca no navegador sem baixar inteiro antes
-    return send_file(caminho, mimetype=tipo, conditional=True, download_name=reuniao.gravacao_nome or os.path.basename(caminho))
+    tipo = mimetypes.guess_type(chave)[0] or 'application/octet-stream'
+    # Range: o vídeo toca no navegador sem baixar inteiro antes
+    return guarda_arquivos().resposta(chave, mimetype=tipo, nome_download=reuniao.gravacao_nome or os.path.basename(chave))
 
 
 def _apagar_arquivo_gravacao(reuniao):
-    caminho = _caminho_gravacao(reuniao)
-    if caminho:
-        try:
-            os.remove(caminho)
-        except OSError:
-            app.logger.warning("Não consegui apagar a gravação %s", caminho)
+    chave = _chave_gravacao(reuniao)
+    if chave and not guarda_arquivos().apagar(chave):
+        app.logger.warning("Não consegui apagar a gravação %s", chave)
     reuniao.gravacao_arquivo = reuniao.gravacao_nome = reuniao.gravacao_tamanho = reuniao.gravacao_enviada_em = None
 
 
@@ -3562,17 +3873,14 @@ def gravacao_reuniao(id):
     if extensao not in EXTENSOES_GRAVACAO:
         flash(tt('Formato não aceito. Envie vídeo (MP4, MOV, WEBM, MKV) ou áudio (MP3, M4A, WAV, OGG).', idioma), 'warning')
         return voltar_reuniao
-    os.makedirs(PASTA_GRAVACOES, exist_ok=True)
     nome_salvo = f"reuniao_{reuniao.id}_{secrets.token_hex(8)}.{extensao}"
-    caminho = os.path.join(PASTA_GRAVACOES, nome_salvo)
-    arquivo.save(caminho)
-    tamanho = os.path.getsize(caminho)
+    tamanho = tamanho_do_envio(arquivo)
     limite = int(regra('gravacao_reuniao_limite_mb')) * 1024 * 1024
     if tamanho == 0 or tamanho > limite:
-        os.remove(caminho)
         flash(tt('O arquivo passa do limite de {mb} MB.', idioma).format(mb=limite // (1024 * 1024)) if tamanho else
               tt('O arquivo está vazio.', idioma), 'warning')
         return voltar_reuniao
+    guarda_arquivos().salvar(chave_em('reunioes', nome_salvo), arquivo)
     _apagar_arquivo_gravacao(reuniao)
     reuniao.gravacao_arquivo, reuniao.gravacao_tamanho, reuniao.gravacao_enviada_em = nome_salvo, tamanho, datetime.now()
     reuniao.gravacao_nome = (secure_filename(arquivo.filename) or nome_salvo)[:255]
@@ -3893,7 +4201,7 @@ def opcoes_envio_convite():
     credenciais_agentes.carregar(app.config['SECRET_KEY'])
     conta = conta_microsoft(current_user)
     return {'gmail_email': session.get('gmail_email') if session.get('gmail_token') else None,
-            'gmail_disponivel': os.path.exists(os.path.join(app.root_path, 'client_secret.json')),
+            'gmail_disponivel': os.path.exists(ambiente.arquivo_client_secret_google()),
             'smtp_disponivel': convites_reuniao.smtp_configurado(),
             'microsoft_email': conta.email if conta else None, 'microsoft_disponivel': microsoft365.configurado()}
 
@@ -4044,7 +4352,7 @@ def enviar_convite_reuniao(reuniao, via, emails_escolhidos=None):
     try:
         if via == 'gmail':
             credenciais = convites_reuniao.credenciais_gmail(session['gmail_token'], session.get('gmail_refresh_token'),
-                                                             os.path.join(app.root_path, 'client_secret.json'))
+                                                             ambiente.arquivo_client_secret_google())
             for mensagem in mensagens:
                 convites_reuniao.enviar_gmail(mensagem, credenciais)
             if credenciais.token and credenciais.token != session['gmail_token']:
@@ -4110,7 +4418,7 @@ def conectar_gmail():
     if current_user.tipo_usuario not in PERFIS_GESTAO_REUNIOES:
         flash("Acesso negado.", "danger")
         return redirect(url_for('dashboard'))
-    caminho_secreto = os.path.join(app.root_path, 'client_secret.json')
+    caminho_secreto = ambiente.arquivo_client_secret_google()
     if not os.path.exists(caminho_secreto):
         flash(t('gmail_sem_configuracao', current_user.idioma), "warning")
         return redirect(seguranca_web.destino_interno(request.args.get('voltar'), url_for('reunioes')))
@@ -5369,18 +5677,24 @@ app.jinja_env.filters['fromjson'] = lambda texto: json.loads(texto) if texto els
 app.jinja_env.globals.update(nome_parceiro_b2b=nome_parceiro_b2b, empresas_parceiras=empresas_parceiras)
 
 # ------------------------------------------------------------------------------ logo do parceiro B2B (vai no certificado)
-PASTA_LOGOS = os.path.join(app.root_path, 'uploads', 'logos')
+PASTA_LOGOS = os.path.join(app.config['UPLOAD_FOLDER'], 'logos')  # disco local (suítes de agentes); o app usa chaves 'logos/...'
 FORMATOS_LOGO = {'png': b'\x89PNG\r\n\x1a\n', 'jpg': b'\xff\xd8\xff', 'jpeg': b'\xff\xd8\xff', 'webp': b'RIFF'}
 LIMITE_LOGO_BYTES = 2 * 1024 * 1024
 
 
-def _apagar_logo(caminho):
-    """Apaga o arquivo antigo; se estiver em uso (Windows), fica para trás sem quebrar a tela — o banco já não aponta para ele."""
-    try:
-        if caminho and os.path.exists(caminho):
-            os.remove(caminho)
-    except OSError as erro:
-        app.logger.warning("Logo antigo não apagado (%s): %s", caminho, erro)
+def _apagar_logo(nome):
+    """Apaga o logo antigo; se não der (arquivo em uso no Windows), fica para trás sem quebrar a tela — o banco já não aponta para ele."""
+    if nome and not guarda_arquivos().apagar(chave_em('logos', nome)):
+        app.logger.warning("Logo antigo não apagado: %s", nome)
+
+
+def _servir_logo(nome, max_age):
+    chave = chave_em('logos', nome) if nome else ''
+    if not chave or not guarda_arquivos().existe(chave):
+        return ('', 404)
+    resposta = guarda_arquivos().resposta(chave, max_age=max_age)
+    resposta.headers['X-Content-Type-Options'] = 'nosniff'
+    return resposta
 
 
 def pode_gerir_logo(usuario, empresa):
@@ -5394,12 +5708,7 @@ def logo_empresa(id):
     empresa = db.session.get(Empresa, id)
     if not empresa or not empresa.logo_arquivo:
         return ('', 404)
-    caminho = os.path.join(PASTA_LOGOS, os.path.basename(empresa.logo_arquivo))
-    if not os.path.exists(caminho):
-        return ('', 404)
-    resposta = send_file(caminho, max_age=3600)
-    resposta.headers['X-Content-Type-Options'] = 'nosniff'
-    return resposta
+    return _servir_logo(empresa.logo_arquivo, 3600)
 
 
 @app.route('/empresas/<int:id>/logo/enviar', methods=['POST'])
@@ -5411,7 +5720,7 @@ def enviar_logo_empresa(id):
     if not empresa or not pode_gerir_logo(current_user, empresa):
         flash("Acesso negado.", "danger")
         return voltar('gerenciar_turmas')
-    antigo = os.path.join(PASTA_LOGOS, os.path.basename(empresa.logo_arquivo)) if empresa.logo_arquivo else None
+    antigo = empresa.logo_arquivo
     if request.form.get('acao') == 'remover':
         empresa.logo_arquivo = None
         db.session.commit()
@@ -5427,10 +5736,8 @@ def enviar_logo_empresa(id):
     elif len(conteudo) > LIMITE_LOGO_BYTES:
         flash(tt('O logo deve ter no máximo 2 MB.', idioma), 'warning')
     else:
-        os.makedirs(PASTA_LOGOS, exist_ok=True)
         nome = f"empresa_{empresa.id}_{secrets.token_hex(6)}.{'jpg' if extensao == 'jpeg' else extensao}"
-        with open(os.path.join(PASTA_LOGOS, nome), 'wb') as f:
-            f.write(conteudo)
+        guarda_arquivos().salvar(chave_em('logos', nome), conteudo)
         empresa.logo_arquivo = nome
         db.session.commit()
         _apagar_logo(antigo)
@@ -5456,13 +5763,7 @@ def _marca_no_template():
 @app.route('/instituicao/logo')
 def logo_instituicao():
     """Logo da instituição (público: aparece no login, nos certificados e na verificação pública)."""
-    nome = identidade.obter().get('logo_arquivo')
-    caminho = os.path.join(PASTA_LOGOS, os.path.basename(nome)) if nome else ''
-    if not caminho or not os.path.exists(caminho):
-        return ('', 404)
-    resposta = send_file(caminho, max_age=300)
-    resposta.headers['X-Content-Type-Options'] = 'nosniff'
-    return resposta
+    return _servir_logo(identidade.obter().get('logo_arquivo'), 300)
 
 
 def _recurso_indisponivel(chave):
@@ -5475,30 +5776,15 @@ def _recurso_indisponivel(chave):
 @app.route('/admin/ambiente')
 @login_required
 def ambiente_compatibilidade():
-    """Onde a plataforma está publicada, o banco em uso, as pastas de backup e o que funciona aqui (ligado, atenção
-    ou desligado, com o motivo e como ligar). Só o Administrador."""
+    """Onde a plataforma está publicada, o banco em uso e o que funciona aqui (ligado, atenção ou desligado, com o motivo
+    e como ligar). Os backups ficam no serviço privado (mentoria-backup): aqui só os indicadores dele. Só o Administrador."""
     bloqueio = _somente_administrador()
     if bloqueio:
         return bloqueio
     import ambiente
-    import backup_servico
-    from models import AgendamentoBackup
-    return render_template('ambiente.html', a=ambiente.resumo(), agendamentos=AgendamentoBackup.query.order_by(AgendamentoBackup.id).all(),
-                           tamanho_legivel=backup_servico.tamanho_legivel)
-
-
-@app.route('/admin/ambiente/backups-padrao', methods=['POST'])
-@login_required
-def ambiente_backups_padrao():
-    """Cria os agendamentos padrão (Diário 7, Semanal 4, Mensal 12) quando ainda não há nenhum."""
-    bloqueio = _somente_administrador()
-    if bloqueio:
-        return bloqueio
-    import backup_servico
-    criados = backup_servico.criar_agendamentos_padrao(current_user.id)
-    flash(tt('Agendamentos padrão criados: Diário, Semanal e Mensal.', current_user.idioma) if criados
-          else tt('Já existem agendamentos de backup: nada foi alterado.', current_user.idioma), 'success' if criados else 'info')
-    return redirect(url_for('ambiente_compatibilidade'))
+    import cliente_backup
+    return render_template('ambiente.html', a=ambiente.resumo(), saude_backup=cliente_backup.saude(),
+                           backup_configurado=cliente_backup.configurado())
 
 
 @app.route('/admin/identidade', methods=['GET', 'POST'])
@@ -5532,7 +5818,7 @@ def identidade_logo():
         return redirect(url_for('identidade_instituicao'))
     if request.form.get('acao') == 'remover':
         antigo = identidade.definir_logo(None)
-        _apagar_logo(os.path.join(PASTA_LOGOS, os.path.basename(antigo)) if antigo else None)
+        _apagar_logo(antigo)
         flash(tt('Logo removido.', idioma), 'info')
         return redirect(url_for('identidade_instituicao'))
     arquivo = request.files.get('logo')
@@ -5544,12 +5830,10 @@ def identidade_logo():
     elif len(conteudo) > LIMITE_LOGO_BYTES:
         flash(tt('O logo deve ter no máximo 2 MB.', idioma), 'warning')
     else:
-        os.makedirs(PASTA_LOGOS, exist_ok=True)
         nome = f"instituicao_{secrets.token_hex(6)}.{'jpg' if extensao == 'jpeg' else extensao}"
-        with open(os.path.join(PASTA_LOGOS, nome), 'wb') as f:
-            f.write(conteudo)
+        guarda_arquivos().salvar(chave_em('logos', nome), conteudo)
         antigo = identidade.definir_logo(nome)
-        _apagar_logo(os.path.join(PASTA_LOGOS, os.path.basename(antigo)) if antigo else None)
+        _apagar_logo(antigo)
         flash(tt('Logo da instituição atualizado: ele aparece no menu, nos certificados e na verificação pública.', idioma), 'success')
     return redirect(url_for('identidade_instituicao'))
 
@@ -5821,243 +6105,35 @@ def emitir_certificado(projeto_id, usuario_id):
 # EXECUÇÃO DO APLICATIVO
 # ===========================================================================
 import os
-from datetime import datetime
 
-@app.route('/admin/banco', methods=['GET', 'POST'])
-@login_required
-def manutencao_banco():
-    """Manutenção (DB): saúde dos backups, agendamentos, backup imediato, restauração, histórico e zona de perigo."""
-    import backup_servico as bs
-    from models import AgendamentoBackup, AlteracaoAgendamentoBackup
-    # Backup, restauração e limpeza de histórico: só o Administrador (o menu também só mostra a ele)
-    if current_user.tipo_usuario not in PERFIS_ADMINISTRACAO_SISTEMA:
-        flash("Acesso Negado.", "danger")
-        return redirect(url_for('dashboard'))
-    idioma = current_user.idioma
-
-    if request.method == 'POST':
-        acao = request.form.get('acao')
-
-        # 1. Backup imediato (fica no servidor, em instance/backups/<pasta>, e pode ser baixado depois)
-        if acao == 'backup':
-            registro = bs.fazer_backup('Imediato', request.form.get('pasta'), current_user.id)
-            if registro.status == 'Concluído':
-                flash(tt('Backup concluído e validado: {arquivo}', idioma).format(arquivo=registro.arquivo), "success")
-            else:
-                flash(tt('O backup falhou: {erro}', idioma).format(erro=registro.detalhes), "danger")
-
-        # 2. Criar ou editar agendamento
-        elif acao in ('novo_agendamento', 'editar_agendamento'):
-            frequencia = request.form.get('frequencia')
-            horario = (request.form.get('horario') or '').strip()
-            try:
-                data_inicio = datetime.strptime(request.form.get('data_inicio') or '', '%Y-%m-%d').date()
-                retencao = int(request.form.get('retencao') or 7)
-                valido = frequencia in bs.FREQUENCIAS and re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', horario) and 1 <= retencao <= RETENCAO_BACKUP_MAXIMA
-            except ValueError:
-                valido = False
-            if not valido:
-                flash(tt('Confira a frequência, o horário (HH:MM), a data de início e a retenção (1 a 365).', idioma), "warning")
-                return redirect(url_for('manutencao_banco'))
-            if acao == 'novo_agendamento':
-                agendamento = AgendamentoBackup(criado_por_id=current_user.id, status='Ativo')
-                db.session.add(agendamento)
-                antes = None
-            else:
-                agendamento = db.session.get(AgendamentoBackup, request.form.get('agendamento_id', type=int))
-                if not agendamento:
-                    return redirect(url_for('manutencao_banco'))
-                antes = bs.descrever(agendamento)
-            agendamento.frequencia, agendamento.horario, agendamento.data_inicio = frequencia, horario, data_inicio
-            agendamento.retencao, agendamento.pasta = retencao, bs.nome_de_pasta(request.form.get('pasta') or 'agendados')
-            db.session.flush()
-            agendamento.proxima_execucao = bs.calcular_proxima(agendamento, datetime.now())
-            if antes is None:
-                bs.registrar_alteracao(agendamento.id, 'Criado', bs.descrever(agendamento), current_user.id)
-                flash(tt('Agendamento criado. Próxima execução: {data}', idioma).format(data=agendamento.proxima_execucao.strftime('%d/%m/%Y %H:%M')), "success")
-            else:
-                bs.registrar_alteracao(agendamento.id, 'Editado', f"De: {antes} | Para: {bs.descrever(agendamento)}", current_user.id)
-                flash(tt('Agendamento atualizado.', idioma), "success")
-            db.session.commit()
-
-        # 3. Pausar, retomar, executar agora ou excluir agendamento
-        elif acao in ('pausar', 'retomar', 'executar', 'excluir'):
-            agendamento = db.session.get(AgendamentoBackup, request.form.get('agendamento_id', type=int))
-            if agendamento:
-                if acao == 'pausar':
-                    agendamento.status = 'Pausado'
-                    bs.registrar_alteracao(agendamento.id, 'Pausado', bs.descrever(agendamento), current_user.id)
-                    flash(tt('Agendamento pausado.', idioma), "info")
-                elif acao == 'retomar':
-                    agendamento.status = 'Ativo'
-                    agendamento.proxima_execucao = bs.calcular_proxima(agendamento, datetime.now())
-                    bs.registrar_alteracao(agendamento.id, 'Retomado', bs.descrever(agendamento), current_user.id)
-                    flash(tt('Agendamento retomado.', idioma), "success")
-                elif acao == 'executar':
-                    bs.registrar_alteracao(agendamento.id, 'Executado manualmente', bs.descrever(agendamento), current_user.id)
-                    db.session.commit()
-                    registro = bs.executar_agendamento(agendamento, current_user.id)
-                    flash(tt('Backup concluído e validado: {arquivo}', idioma).format(arquivo=registro.arquivo) if registro.status == 'Concluído'
-                          else tt('O backup falhou: {erro}', idioma).format(erro=registro.detalhes),
-                          "success" if registro.status == 'Concluído' else "danger")
-                else:
-                    bs.registrar_alteracao(agendamento.id, 'Excluído', bs.descrever(agendamento), current_user.id)
-                    db.session.delete(agendamento)
-                    flash(tt('Agendamento excluído. Os arquivos já gerados continuam na pasta.', idioma), "info")
-                db.session.commit()
-
-        # 4. Restaurar (arquivo da lista ou enviado), com cópia de segurança do banco atual antes
-        elif acao == 'restaurar':
-            caminho = bs.caminho_seguro(request.form.get('arquivo_existente'))
-            enviado = request.files.get('arquivo_db')
-            if not caminho and enviado and enviado.filename:
-                if not enviado.filename.lower().endswith(bs.EXTENSOES):
-                    flash(tt('Envie um arquivo .db (SQLite) ou .sql.gz (MySQL) gerado pelo backup da plataforma.', idioma), "warning")
-                    return redirect(url_for('manutencao_banco'))
-                caminho = os.path.join(bs.pasta_de('enviados'), f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{secure_filename(enviado.filename)}")
-                enviado.save(caminho)
-            if not caminho:
-                flash(tt('Escolha um backup da lista ou envie um arquivo.', idioma), "warning")
-                return redirect(url_for('manutencao_banco'))
-            usuario_id = current_user.id
-            ok, info = bs.restaurar(caminho, usuario_id, atualizar_estrutura_banco)
-            if ok:
-                flash(tt('Banco restaurado. A cópia do banco anterior foi guardada em: {arquivo}', idioma).format(arquivo=info), "success")
-                if not db.session.get(Usuario, usuario_id):
-                    logout_user()
-                    flash(tt('Sua conta não existe no backup restaurado: entre com uma conta desse backup.', idioma), "warning")
-                    return redirect(url_for('login'))
-            else:
-                flash(tt('Restauração cancelada: {erro}', idioma).format(erro=info), "danger")
-
-        # 5. Zona de perigo: apaga os dados (exige digitar APAGAR e faz backup de segurança antes)
-        elif acao == 'limpar':
-            if (request.form.get('confirmacao') or '').strip().upper() != 'APAGAR':
-                flash(tt('Para apagar os dados, digite APAGAR no campo de confirmação.', idioma), "warning")
-                return redirect(url_for('manutencao_banco'))
-            seguranca = bs.fazer_backup('Segurança (pré-limpeza)', 'seguranca', current_user.id)
-            if seguranca.status != 'Concluído':
-                flash(tt('Limpeza cancelada: não foi possível fazer o backup de segurança.', idioma), "danger")
-                return redirect(url_for('manutencao_banco'))
-            try:
-                QADuvida.query.delete()
-                FeedbackSessao.query.delete()
-                SessaoMentoria.query.delete()
-                HistoricoProgresso.query.delete()
-                from models import ProgressoAula, QuestaoAula, AulaCurso
-                ProgressoAula.query.delete()
-                QuestaoAula.query.delete()
-                AulaCurso.query.delete()
-                Acompanhamento.query.delete()
-                HistoricoSenha.query.filter(HistoricoSenha.usuario_id != current_user.id).delete()
-                SegurancaUsuario.query.filter(SegurancaUsuario.usuario_id != current_user.id).delete()
-                Curso.query.delete()
-                SolicitacaoMentoria.query.delete()
-                db.session.execute(aluno_mentor.delete())
-                Usuario.query.filter(Usuario.id != current_user.id).delete()
-                db.session.commit()
-                bs.registrar('Limpeza de dados', 'Concluído',
-                             f"Dados apagados; só a conta de {current_user.nome} foi preservada. Backup de segurança: {seguranca.arquivo}.",
-                             current_user.id, arquivo=seguranca.arquivo)
-                flash(tt('Dados apagados. Backup de segurança guardado em: {arquivo}', idioma).format(arquivo=seguranca.arquivo), "success")
-            except Exception as e:
-                db.session.rollback()
-                bs.registrar('Limpeza de dados', 'Falha', f"Erro: {e}", current_user.id)
-                flash(tt('Erro ao apagar os dados: {erro}', idioma).format(erro=e), "danger")
-
-        # 6. Apagar o histórico de execuções (guarda um CSV de auditoria antes e registra quem apagou)
-        elif acao == 'limpar_auditoria':
-            total, arquivo = bs.apagar_historico(current_user.id, current_user.nome)
-            flash(tt('{total} registro(s) apagado(s). Cópia em CSV guardada em: auditoria/{arquivo}', idioma).format(total=total, arquivo=arquivo), "success")
-
-        return redirect(url_for('manutencao_banco'))
-
-    # ---------------- Tela
-    data_inicio_filtro, data_fim_filtro = request.args.get('data_inicio'), request.args.get('data_fim')
-    logs_backup = historico_backup_filtrado(data_inicio_filtro, data_fim_filtro).all()
-    agendamentos = AgendamentoBackup.query.order_by(AgendamentoBackup.id.desc()).all()
-    alteracoes = AlteracaoAgendamentoBackup.query.order_by(AlteracaoAgendamentoBackup.data.desc()).limit(200).all()
-    return render_template('admin_banco.html', logs_backup=logs_backup, data_inicio=data_inicio_filtro, data_fim=data_fim_filtro,
-                           agendamentos=agendamentos, alteracoes=alteracoes, saude=bs.saude(), backups=bs.listar_backups(),
-                           subpastas=bs.subpastas(), frequencias=bs.FREQUENCIAS, tamanho_legivel=bs.tamanho_legivel,
-                           hoje=datetime.now().strftime('%Y-%m-%d'))
+# Backup e restauração saíram desta aplicação: rodam no serviço privado mentoria-backup (host sem acesso público,
+# só pela VPN). Os endereços antigos (/admin/banco, /admin/banco/arquivo, /admin/banco/relatorio/<tipo>.csv e
+# /admin/ambiente/backups-padrao) não existem mais aqui (404).
 
 
-def historico_backup_filtrado(data_inicio, data_fim):
-    consulta = RegistroBackup.query
-    try:
-        if data_inicio:
-            consulta = consulta.filter(RegistroBackup.data_registro >= datetime.strptime(data_inicio, '%Y-%m-%d'))
-        if data_fim:
-            consulta = consulta.filter(RegistroBackup.data_registro <= datetime.strptime(data_fim + ' 23:59:59', '%Y-%m-%d %H:%M:%S'))
-    except ValueError:
-        pass
-    return consulta.order_by(RegistroBackup.data_registro.desc())
+# Requisições de mudança aprovadas também rodam quando o app está em uso (no máximo uma verificação a cada 5 minutos);
+# no PythonAnywhere quem garante a execução é o tarefas_agendadas.py, de hora em hora. Backups agendados não rodam
+# mais aqui: só no serviço privado de backup.
+def tarefas_no_processo_web():
+    """MENTORIA_TAREFAS_NO_WEB=0 (contêiner): o processo web só atende pedidos; as requisições de mudança ficam com o
+    processo worker. Sem a variável (PythonAnywhere, servidor), o comportamento de sempre."""
+    return os.environ.get('MENTORIA_TAREFAS_NO_WEB', '1') != '0'
 
 
-@app.route('/admin/banco/arquivo')
-@login_required
-def baixar_backup():
-    """Baixa um arquivo de backup do servidor (só os que estão em instance/backups)."""
-    import backup_servico as bs
-    if current_user.tipo_usuario not in PERFIS_ADMINISTRACAO_SISTEMA:
-        flash("Acesso Negado.", "danger")
-        return redirect(url_for('dashboard'))
-    caminho = bs.caminho_seguro(request.args.get('f'))
-    if not caminho:
-        flash(tt('Arquivo de backup não encontrado.', current_user.idioma), "warning")
-        return redirect(url_for('manutencao_banco'))
-    bs.registrar('Download', 'Concluído', f"Arquivo baixado: {request.args.get('f')}", current_user.id, arquivo=os.path.basename(caminho),
-                 tamanho=os.path.getsize(caminho))
-    return send_file(caminho, as_attachment=True, download_name=os.path.basename(caminho))
-
-
-@app.route('/admin/banco/relatorio/<tipo>.csv')
-@login_required
-def relatorio_auditoria_backup(tipo):
-    """Relatórios para auditoria: execuções (com o filtro de datas da tela) ou alterações dos agendamentos."""
-    import io
-    import csv as _csv
-    import backup_servico as bs
-    from flask import Response
-    from models import AlteracaoAgendamentoBackup
-    if current_user.tipo_usuario not in PERFIS_ADMINISTRACAO_SISTEMA:
-        flash("Acesso Negado.", "danger")
-        return redirect(url_for('dashboard'))
-    saida = io.StringIO()
-    escritor = _csv.writer(saida, delimiter=';')
-    if tipo == 'alteracoes':
-        escritor.writerow(['Data/Hora', 'Agendamento', 'Ação', 'Usuário', 'Detalhes'])
-        for a in AlteracaoAgendamentoBackup.query.order_by(AlteracaoAgendamentoBackup.data.desc()).all():
-            escritor.writerow([a.data.strftime('%d/%m/%Y %H:%M:%S'), a.agendamento_id, a.acao, a.usuario.nome if a.usuario else 'sistema', a.detalhes or ''])
-    else:
-        cabecalho, linhas = bs.exportar_historico_csv(historico_backup_filtrado(request.args.get('data_inicio'), request.args.get('data_fim')).all())
-        escritor.writerow(cabecalho)
-        escritor.writerows(linhas)
-    nome = f"auditoria_backup_{tipo}_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
-    return Response('﻿' + saida.getvalue(), mimetype='text/csv; charset=utf-8',
-                    headers={'Content-Disposition': f'attachment; filename={nome}'})
-
-
-# Agendamentos vencidos também rodam quando o app está em uso (no máximo uma verificação a cada 5 minutos);
-# no PythonAnywhere quem garante a execução é o tarefas_agendadas.py, de hora em hora.
-_ULTIMA_VERIFICACAO_BACKUP = [datetime.min]
+_ULTIMA_VERIFICACAO_TAREFAS = [datetime.min]
 
 
 @app.before_request
-def verificar_backups_agendados():
+def executar_tarefas_no_processo_web():
     if os.environ.get('MENTORIA_VALIDACAO') == '1':
-        return  # instância de validação do Orquestrador (cópia do banco): nunca grava backups nas pastas reais
+        return  # instância de validação do Orquestrador (cópia do banco)
+    if not tarefas_no_processo_web() or request.blueprint == 'saude':
+        return  # contêiner: as tarefas rodam no serviço "worker" (tarefas_agendadas.py --continuo), não nas requisições
     agora = datetime.now()
-    if agora - _ULTIMA_VERIFICACAO_BACKUP[0] < timedelta(minutes=5):
+    if agora - _ULTIMA_VERIFICACAO_TAREFAS[0] < timedelta(minutes=5):
         return
-    _ULTIMA_VERIFICACAO_BACKUP[0] = agora
-    try:
-        import backup_servico
-        backup_servico.executar_vencidos(agora)
-    except Exception as e:
-        db.session.rollback()
-        app.logger.warning(f"Verificação de backups agendados falhou: {e}")
+    _ULTIMA_VERIFICACAO_TAREFAS[0] = agora
+    _executar_mudancas_com_seguranca()  # requisições de mudança de código aprovadas e na data agendada
 
 
 def hash_resposta_seguranca(resposta):
@@ -6136,9 +6212,12 @@ def recuperar_senha():
         r3_digitada = request.form.get('resposta_3', '').strip().lower()
 
         # Compara com o hash guardado no banco (as respostas nunca ficam legíveis)
-        if conferir_resposta_seguranca(r1_digitada, seguranca.resposta_1): acertos += 1
-        if conferir_resposta_seguranca(r2_digitada, seguranca.resposta_2): acertos += 1
-        if conferir_resposta_seguranca(r3_digitada, seguranca.resposta_3): acertos += 1
+        if conferir_resposta_seguranca(r1_digitada, seguranca.resposta_1):
+            acertos += 1
+        if conferir_resposta_seguranca(r2_digitada, seguranca.resposta_2):
+            acertos += 1
+        if conferir_resposta_seguranca(r3_digitada, seguranca.resposta_3):
+            acertos += 1
 
         # 6. Regra de Negócio: Se acertou 2 ou mais, libera o acesso para troca
         if acertos >= 2:
@@ -6216,99 +6295,15 @@ def cadastrar_perguntas():
 
 
 # ==============================================================================
-# ROTA: RECEBER SOLICITAÇÃO (Tela de Login)
-# ==============================================================================
-@app.route('/solicitar-mentoria', methods=['POST'])
-def solicitar_mentoria():
-    nome = (request.form.get('nome') or '').strip()
-    email = (request.form.get('email') or '').strip().lower()
-    motivo = (request.form.get('motivo') or '').strip()
-    idioma = session.get('idioma', 'pt')
-    if not nome or not re.match(r'^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$', email):
-        flash(tt('Informe seu nome e um e-mail válido para pedir a mentoria.', idioma), 'warning')
-        return redirect(url_for('login'))
-
-    # Trava: Impede de pedir mentoria se o e-mail já for de um aluno matriculado
-    ja_existe = Usuario.query.filter_by(email=email).first()
-    if ja_existe:
-        flash('Este e-mail já possui um cadastro ativo no sistema.', 'warning')
-        return redirect(url_for('login'))
-
-    nova_solicitacao = SolicitacaoMentoria(nome=nome, email=email, motivo=motivo)
-    db.session.add(nova_solicitacao)
-    db.session.commit()
-
-    flash('Solicitação enviada com sucesso! Aguarde o contato da administração.', 'success')
-    return redirect(url_for('login'))
-
-# ==============================================================================
-# ROTA: TELA EXCLUSIVA DE SOLICITAÇÕES E FILTRO DE DATAS
-# ==============================================================================
-# ROTA: TELA EXCLUSIVA DE SOLICITAÇÕES E FILTRO DE DATAS
-@app.route('/admin/solicitacoes', methods=['GET'])
-@login_required
-def gerenciar_solicitacoes():
-    # TRAVA DE SEGURANÇA: Apenas 'Mentor Administrador' passa daqui
-    if current_user.tipo_usuario not in PERFIS_DECIDEM_SOLICITACOES:
-        flash("Acesso negado.", "danger")
-        return redirect(url_for('dashboard'))
-
-    # Pega as datas digitadas no filtro
-    data_inicio = request.args.get('data_inicio')
-    data_fim = request.args.get('data_fim')
-
-    # Prepara a busca no banco
-    query = SolicitacaoMentoria.query
-
-    # Filtra a partir da Data Inicial
-    if data_inicio:
-        data_inicio_dt = datetime.strptime(data_inicio, '%Y-%m-%d')
-        query = query.filter(SolicitacaoMentoria.data_solicitacao >= data_inicio_dt)
-
-    # Filtra até o final do dia da Data Final (23:59)
-    if data_fim:
-        data_fim_dt = datetime.strptime(data_fim + ' 23:59:59', '%Y-%m-%d %H:%M:%S')
-        query = query.filter(SolicitacaoMentoria.data_solicitacao <= data_fim_dt)
-
-    # Ordena da solicitação mais recente para a mais antiga
-    solicitacoes = query.order_by(SolicitacaoMentoria.data_solicitacao.desc()).all()
-
-    return render_template('admin_solicitacoes.html',
-                            solicitacoes=solicitacoes,
-                            data_inicio=data_inicio, data_fim=data_fim)
-
-# ==============================================================================
-# ROTA: APROVAR OU NEGAR SOLICITAÇÃO
-# ==============================================================================
-# ROTA: APROVAR OU NEGAR SOLICITAÇÃO
-@app.route('/admin/solicitacao/<int:id>/<acao>')
-@login_required
-def acao_solicitacao(id, acao):
-    # TRAVA DE SEGURANÇA: Apenas 'Mentor Administrador' pode aprovar ou negar
-    if current_user.tipo_usuario not in PERFIS_DECIDEM_SOLICITACOES:
-        return redirect(url_for('dashboard'))
-
-    solicitacao = SolicitacaoMentoria.query.get_or_404(id)
-
-    if acao == 'negar':
-        solicitacao.status = 'Negado'
-        db.session.commit()
-        flash(f'Solicitação de {solicitacao.nome} foi negada.', 'info')
-        return redirect(url_for('gerenciar_solicitacoes'))
-
-    elif acao == 'aprovar':
-        solicitacao.status = 'Aprovado'
-        db.session.commit()
-        flash('Solicitação aprovada! Finalize o cadastro escolhendo a senha e o mentor abaixo.', 'success')
-        return redirect(url_for('gerenciar_usuarios', fill_nome=solicitacao.nome, fill_email=solicitacao.email))
-
-# ==============================================================================
 # INTEGRAÇÃO COM GOOGLE CALENDAR
 # ==============================================================================
 @app.route('/conectar-agenda')
 @login_required
 def conectar_agenda():
-    caminho_secreto = os.path.join(app.root_path, 'client_secret.json')
+    caminho_secreto = ambiente.arquivo_client_secret_google()
+    if not os.path.exists(caminho_secreto):   # instalação sem o client_secret.json: avisa em vez de dar erro 500
+        flash(tt('A conexão com o Google Agenda não está configurada nesta instalação. Procure a Administração.', current_user.idioma), 'warning')
+        return redirect(url_for('acompanhamento'))
     
     flow = Flow.from_client_secrets_file(
         caminho_secreto,
@@ -6330,13 +6325,16 @@ def conectar_agenda():
     return redirect(authorization_url)
 
 @app.route('/oauth2callback')
-@login_required
 def oauth2callback():
     import convites_reuniao
-    state = session.get('state')
-    caminho_secreto = os.path.join(app.root_path, 'client_secret.json')
-    # O mesmo endereço de retorno serve à Agenda e ao Gmail (só um endereço cadastrado no Google Cloud)
+    # O mesmo endereço de retorno serve ao login pelo Google, à Agenda e ao Gmail (só um endereço no Google Cloud)
     destino = session.pop('oauth_destino', 'agenda')
+    if destino == 'login':
+        return _retorno_login_google()
+    if not current_user.is_authenticated:
+        return redirect(url_for('login'))
+    state = session.get('state')
+    caminho_secreto = ambiente.arquivo_client_secret_google()
 
     flow = Flow.from_client_secrets_file(
         caminho_secreto,
@@ -6415,7 +6413,7 @@ def sincronizar_evento_google(titulo, descricao, data_inicio, horario_str="09:00
         import json
         from datetime import timedelta
         
-        caminho_secreto = os.path.join(app.root_path, 'client_secret.json')
+        caminho_secreto = ambiente.arquivo_client_secret_google()
         with open(caminho_secreto, 'r') as f:
             dados_cliente = json.load(f)['web']
             
@@ -6460,10 +6458,9 @@ def sincronizar_evento_google(titulo, descricao, data_inicio, horario_str="09:00
         service.events().insert(calendarId='primary', body=evento).execute()
         return True
     except Exception as e:
-        print(f"Erro silencioso ao sincronizar agenda: {e}")
+        app.logger.warning("Sincronização com a agenda do Google falhou: %s: %s", type(e).__name__, e)
         return False
 
-from flask import jsonify
 
 # ==============================================================================
 # INTEGRAÇÃO COM IA - ESTILO NOTEBOOKLM
@@ -6584,27 +6581,6 @@ def sincronizar_agenda_acompanhamento(acomp_id):
 
     return redirect(url_for('acompanhamento', abrir_modal=regstro.id))
 
-
-# =========================================================================
-# MOTOR DE BACKUP EM SEGUNDO PLANO (WATCHER)
-# =========================================================================
-def rotina_de_backups(app_context):
-    """Com 'python app.py' no computador: confere os agendamentos de backup a cada minuto."""
-    import backup_servico
-    with app_context:
-        while True:
-            try:
-                backup_servico.executar_vencidos()
-            except Exception as e:
-                db.session.rollback()
-                print(f"Erro ao processar backup agendado: {e}")
-            time.sleep(60)
-
-def iniciar_agendador(app):
-    # Inicia a tarefa invisível junto com o servidor Flask
-    thread = threading.Thread(target=rotina_de_backups, args=(app.app_context(),))
-    thread.daemon = True # Permite que a thread seja encerrada ao fechar o terminal
-    thread.start()
 
 # ==============================================================================
 # ROTA: PAINEL DE GESTÃO E VALIDAÇÃO DE FREQUÊNCIA (COM FILTROS E RANKING)
@@ -6772,7 +6748,7 @@ def gerenciar_frequencia():
     soma_taxas_presenca = 0
 
     for turma in turmas_ativas:
-        # Regra parametrizada (Administração › Parâmetros de regras): mesma conta usada no diário de classe
+        # Regra parametrizada (Sistema › Parâmetros de regras): mesma conta usada no diário de classe
         for aluno in turma.alunos:
             situacao = situacao_frequencia(aluno, turma, hoje)
             if situacao is None:
@@ -7360,8 +7336,17 @@ PERFIS_GESTAO_BANCA = ['Administrador', 'Mentor Administrador', 'Admin B2B']
 TIPO_AVALIADOR = 'Avaliador Banca'
 # Quem pode ser escalado numa banca: executivos convidados e a equipe de mentoria
 PERFIS_ESCALAVEIS_BANCA = [TIPO_AVALIADOR, 'Mentor', 'Professor', 'Mentor Administrador']
-PASTA_TCC = os.path.join(app.config['UPLOAD_FOLDER'], 'tcc')
-os.makedirs(PASTA_TCC, exist_ok=True)
+PASTA_TCC = os.path.join(app.config['UPLOAD_FOLDER'], 'tcc')  # disco local (suítes de agentes); o app usa chaves 'tcc/...'
+
+
+def _servir_arquivo(chave, como_anexo=False, nome_download=None):
+    """Resposta com o arquivo guardado; 404 se ele não existe (ou a chave for inválida)."""
+    try:
+        if not chave or not guarda_arquivos().existe(chave):
+            return ('', 404)
+    except armazenamento.ChaveInvalida:
+        return ('', 404)
+    return guarda_arquivos().resposta(chave, como_anexo=como_anexo, nome_download=nome_download)
 TIPOS_ENTREGA_TCC = {'Escrito final': {'pdf'}, 'Slides da apresentação': {'pdf', 'pptx', 'ppt'}}
 LIMITE_ENTREGA_MB = 20
 
@@ -7512,7 +7497,7 @@ def avaliadores_banca():
                 flash(t('aval_erro_tamanho', current_user.idioma), "warning")
                 return redirect(url_for('avaliadores_banca'))
             nome_arquivo = f"curriculo_{perfil.usuario_id}_{datetime.now().strftime('%Y%m%d%H%M%S')}.pdf"
-            arquivo.save(os.path.join(PASTA_TCC, nome_arquivo))
+            guarda_arquivos().salvar(chave_em('tcc', nome_arquivo), arquivo)
             perfil.curriculo_arquivo = nome_arquivo
         db.session.commit()
         flash(t('aval_salvo', current_user.idioma), "success")
@@ -7532,7 +7517,7 @@ def curriculo_avaliador(usuario_id):
     if not perfil or not perfil.curriculo_arquivo or not (pode_gerir_bancas(current_user) or colega or current_user.id == usuario_id):
         flash("Acesso negado.", "danger")
         return redirect(url_for('dashboard'))
-    return send_from_directory(PASTA_TCC, perfil.curriculo_arquivo, as_attachment=False)
+    return _servir_arquivo(chave_em('tcc', perfil.curriculo_arquivo))
 
 
 @app.route('/bancas/<int:id>/ficha')
@@ -7683,7 +7668,7 @@ def enviar_entrega_tcc(id):
 
     versao = 1 + max([e.versao for e in projeto.entregas if e.tipo == tipo] or [0])
     nome_salvo = f"tcc_{projeto.id}_{'escrito' if tipo == 'Escrito final' else 'slides'}_v{versao}_{datetime.now().strftime('%Y%m%d%H%M%S')}.{extensao}"
-    arquivo.save(os.path.join(PASTA_TCC, nome_salvo))
+    guarda_arquivos().salvar(chave_em('tcc', nome_salvo), arquivo)
     banca = getattr(projeto, 'banca', None)
     prazo = (banca.prazo_entrega_escrito if tipo == 'Escrito final' else banca.prazo_entrega_slides) if banca else None
     entrega = EntregaTCC(projeto_id=projeto.id, tipo=tipo, arquivo=nome_salvo, nome_original=secure_filename(arquivo.filename),
@@ -7709,8 +7694,7 @@ def baixar_entrega_tcc(id):
     if not entrega or not pode_baixar_entrega(current_user, entrega.projeto):
         flash("Acesso negado.", "danger")
         return redirect(url_for('dashboard'))
-    return send_from_directory(PASTA_TCC, entrega.arquivo, as_attachment=True,
-                               download_name=entrega.nome_original or entrega.arquivo)
+    return _servir_arquivo(chave_em('tcc', entrega.arquivo), como_anexo=True, nome_download=entrega.nome_original or entrega.arquivo)
 
 
 # ------------------------------------------------------------------------------
@@ -8033,8 +8017,7 @@ def telao_banca(id):
 # ==============================================================================
 # FASE 4 — CERTIFICADOS COM HORAS, INDICADORES DE VOLUNTARIADO E REPOSITÓRIO DE TCCs
 # ==============================================================================
-PASTA_ACERVO = os.path.join(app.config['UPLOAD_FOLDER'], 'acervo')
-os.makedirs(PASTA_ACERVO, exist_ok=True)
+PASTA_ACERVO = os.path.join(app.config['UPLOAD_FOLDER'], 'acervo')  # disco local (suítes de agentes)
 ROTULOS_ATIVIDADE = {'Leitura Assíncrona de TCC': 'Leitura do TCC', 'Análise e Notas': 'Análise e notas',
                      'Avaliação de Banca Ao Vivo': 'Banca ao vivo', 'Mentoria Extraordinária': 'Mentoria extra',
                      'Reunião Institucional': 'Reuniões institucionais', 'Apoio Institucional': 'Apoio institucional'}
@@ -8157,20 +8140,20 @@ def calcular_indicadores(usuario, filtros):
     registros = registros_indicadores(usuario, filtros)
     concluidos = [r for r in registros if r.data_hora_fim]
     linhas = [linha_relatorio_esg(r) for r in concluidos]
-    total = sum(l['minutos'] for l in linhas)
+    total = sum(linha['minutos'] for linha in linhas)
     por_pessoa, por_tipo, por_empresa, por_mes = {}, {}, {}, {}
     regular = extra = 0
-    for r, l in zip(concluidos, linhas):
-        por_pessoa[l['nome']] = por_pessoa.get(l['nome'], 0) + l['minutos']
+    for r, linha in zip(concluidos, linhas, strict=False):
+        por_pessoa[linha['nome']] = por_pessoa.get(linha['nome'], 0) + linha['minutos']
         rotulo = ROTULOS_ATIVIDADE.get(r.tipo_atividade.replace(' (Lançamento Manual)', ''), r.tipo_atividade)
-        por_tipo[rotulo] = por_tipo.get(rotulo, 0) + l['minutos']
-        por_empresa[l['empresa']] = por_empresa.get(l['empresa'], 0) + l['minutos']
+        por_tipo[rotulo] = por_tipo.get(rotulo, 0) + linha['minutos']
+        por_empresa[linha['empresa']] = por_empresa.get(linha['empresa'], 0) + linha['minutos']
         mes = r.data_hora_inicio.strftime('%Y-%m')
-        por_mes[mes] = por_mes.get(mes, 0) + l['minutos']
-        if l['categoria'] == 'Extra':
-            extra += l['minutos']
+        por_mes[mes] = por_mes.get(mes, 0) + linha['minutos']
+        if linha['categoria'] == 'Extra':
+            extra += linha['minutos']
         else:
-            regular += l['minutos']
+            regular += linha['minutos']
 
     visiveis = ids_jovens_visiveis(usuario)
     consulta_jovens = Usuario.query.filter(Usuario.tipo_usuario == 'Aluno', Usuario.status == 'Ativo')
@@ -8258,7 +8241,7 @@ def salvar_arquivo_acervo(arquivo, prefixo, extensoes):
     if extensao not in extensoes:
         return None
     nome = f"{prefixo}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.{extensao}"
-    arquivo.save(os.path.join(PASTA_ACERVO, nome))
+    guarda_arquivos().salvar(chave_em('acervo', nome), arquivo)
     return nome
 
 
@@ -8280,7 +8263,6 @@ def dados_acervo_do_formulario(item, formulario):
 @login_required
 def aprovar_versao_final(id):
     """Orientador do grupo ou gestão leva a versão final aprovada para o acervo."""
-    import shutil
     from models import TCCAcervo
     projeto = db.session.get(Projeto, id)
     if not projeto or not (eh_orientador(current_user, projeto) or pode_gerir_bancas(current_user)):
@@ -8300,7 +8282,7 @@ def aprovar_versao_final(id):
     for entrega, campo in [(escrito, 'arquivo_pdf'), (next((e for e in projeto.entregas if e.tipo == 'Slides da apresentação'), None), 'arquivo_slides')]:
         if entrega:
             destino = f"acervo_{projeto.id}_{entrega.arquivo}"
-            shutil.copyfile(os.path.join(PASTA_TCC, entrega.arquivo), os.path.join(PASTA_ACERVO, destino))
+            guarda_arquivos().copiar(chave_em('tcc', entrega.arquivo), chave_em('acervo', destino))
             setattr(item, campo, destino)
     db.session.add(item)
     db.session.commit()
@@ -8323,7 +8305,7 @@ def baixar_acervo(id, tipo):
         return redirect(url_for('biblioteca_tccs'))
     item.downloads = (item.downloads or 0) + 1
     db.session.commit()
-    return send_from_directory(PASTA_ACERVO, arquivo, as_attachment=True)
+    return _servir_arquivo(chave_em('acervo', arquivo), como_anexo=True)
 
 
 @app.route('/repositorio')
@@ -8345,7 +8327,7 @@ def baixar_repositorio_publico(id):
         return redirect(url_for('repositorio_publico'))
     item.downloads = (item.downloads or 0) + 1
     db.session.commit()
-    return send_from_directory(PASTA_ACERVO, item.arquivo_pdf, as_attachment=True)
+    return _servir_arquivo(chave_em('acervo', item.arquivo_pdf), como_anexo=True)
 
 
 # ==============================================================================
@@ -8474,6 +8456,13 @@ def credenciais_agentes_ia():
         alteradas.append(nome)
     db.session.commit()
     credenciais_agentes.carregar(segredo, forcar=True)
+    if request.form.get('comite_enviado'):
+        import mudancas
+        antes = sorted(u.id for u in mudancas.membros())
+        total = mudancas.definir_membros(request.form.getlist('comite_membros'), current_user.id)
+        if sorted(u.id for u in mudancas.membros()) != antes:
+            alteradas.append('Membros do grupo de aprovação')
+            app.logger.info("Grupo de aprovação de mudanças alterado por %s: %s membro(s)", current_user.email, total)
     if alteradas:
         app.logger.info("Credenciais dos agentes alteradas por %s: %s", current_user.email, ', '.join(alteradas))
         flash(tt('Credenciais dos agentes atualizadas: {lista}.', idioma).format(lista=', '.join(tt(a, idioma) for a in alteradas)), 'success')
@@ -8509,7 +8498,12 @@ def provedores_ia_view():
     credenciais_agentes.carregar(app.config['SECRET_KEY'])
     return render_template('provedores_ia.html', r=provedores_ia.resumo_para_tela(), usos=provedores_ia.USOS,
                            provedores=provedores_ia.PROVEDORES, maximo=provedores_ia.MAXIMO_NA_ORDEM,
-                           credenciais=credenciais_agentes.situacao(app.config['SECRET_KEY']))
+                           credenciais=credenciais_agentes.situacao(app.config['SECRET_KEY']), comite=_comite_para_tela())
+
+
+def _comite_para_tela():
+    import mudancas
+    return {'grupo': mudancas.nome_do_grupo(), 'elegiveis': mudancas.elegiveis(), 'ids': {u.id for u in mudancas.membros()}}
 
 
 @app.route('/admin/provedores-ia/uso/<uso>', methods=['POST'])
@@ -8571,6 +8565,29 @@ def provedores_ia_modelos():
     except ValueError as e:
         flash(tt(str(e), current_user.idioma), 'danger')
     return redirect(url_for('provedores_ia_view'))
+
+
+@app.route('/admin/provedores-ia/conferir-catalogo', methods=['POST'])
+@login_required
+def provedores_ia_conferir():
+    """Conferir agora: o Agente de Preços e Modelos de IA confere preços e modelos na hora (não gasta tokens)."""
+    bloqueio = _somente_administrador()
+    if bloqueio:
+        return bloqueio
+    import credenciais_agentes
+    import agente_catalogo_ia
+    credenciais_agentes.carregar(app.config['SECRET_KEY'])
+    try:
+        r = agente_catalogo_ia.conferir(forcar=True, quem=f'{agente_catalogo_ia.NOME} (pedido por {current_user.nome})')
+    except Exception as erro:
+        db.session.rollback()
+        app.logger.warning("Conferência do catálogo de IA falhou: %s: %s", type(erro).__name__, erro)
+        flash(tt('A conferência não terminou. Tente de novo em alguns minutos.', current_user.idioma), 'danger')
+        return redirect(url_for('provedores_ia_view'))
+    flash(tt('Catálogo conferido: {p} preço(s) atualizado(s), {n} modelo(s) novo(s), {f} fora do ar, {v} para revisar.', current_user.idioma)
+          .format(p=r['precos_atualizados'], n=r['modelos_novos'], f=r['modelos_fora_do_ar'], v=r['precos_para_revisar']),
+          'warning' if r['erros'] else 'success')
+    return redirect(url_for('provedores_ia_view') + '#cardCatalogoIa')
 
 
 # ==============================================================================
@@ -8691,7 +8708,7 @@ def assistente_documentos():
         return redirect(url_for('assistente', aba='base'))
     try:
         fonte = base_conhecimento.adicionar_documento(request.form.get('tipo'), request.form.get('titulo'), arquivo.filename,
-                                                      arquivo.read(), app.config['UPLOAD_FOLDER'], current_user.id,
+                                                      arquivo.read(), guarda_arquivos(), current_user.id,
                                                       request.form.get('descricao', ''))
     except base_conhecimento.ErroDocumento as e:
         db.session.rollback()
@@ -8742,12 +8759,11 @@ def assistente_arquivo_documento(id):
     import base_conhecimento
     from models import FonteConhecimento
     fonte = db.get_or_404(FonteConhecimento, id)
-    pasta = os.path.realpath(base_conhecimento.pasta_documentos(app.config['UPLOAD_FOLDER']))
-    caminho = os.path.realpath(fonte.arquivo_caminho or '')
-    if not fonte.arquivo_caminho or not caminho.startswith(pasta + os.sep) or not os.path.isfile(caminho):
+    chave = base_conhecimento.chave_do_documento(fonte)
+    if not chave or not guarda_arquivos().existe(chave):
         flash(tt('Arquivo não encontrado.', current_user.idioma), 'warning')
         return redirect(url_for('assistente', aba='base'))
-    return send_file(caminho, as_attachment=True, download_name=fonte.arquivo_nome or os.path.basename(caminho))
+    return guarda_arquivos().resposta(chave, como_anexo=True, nome_download=fonte.arquivo_nome or os.path.basename(chave))
 
 
 @app.route('/admin/assistente/documentos/<int:id>/trechos')
@@ -9113,8 +9129,8 @@ def estado_agentes_banco():
 @login_required
 def agentes_banco():
     import importlib.util
-    import backup_servico
     import banco_manutencao
+    import cliente_backup
     import conhecimento_banco
     bloqueio = _somente_administrador()
     if bloqueio:
@@ -9123,7 +9139,7 @@ def agentes_banco():
     try:
         aprendizado = conhecimento_banco.resumo_para_tela()
         indices = banco_manutencao.indices_sugeridos() if banco_manutencao.suportado() else []
-        saude_backup = backup_servico.saude()
+        saude_backup = cliente_backup.saude()  # serviço privado de backup (None se não configurado ou fora do ar)
     except Exception as e:
         db.session.rollback()
         app.logger.warning(f"Agentes de Banco de Dados: {e}")
@@ -9306,6 +9322,8 @@ def agentes_orquestrador():
     bloqueio = _somente_administrador()
     if bloqueio:
         return bloqueio
+    import mudancas
+    _executar_mudancas_com_seguranca()
     executor, coletor, ambiente_orq, ia = _orquestrador()
     ignorados = executor.ignorados()
     correcoes = coletor.coletar()
@@ -9316,14 +9334,136 @@ def agentes_orquestrador():
                            ignorados=[{**ignorados[c['id']], **c} for c in correcoes if c['id'] in ignorados],
                            ambiente=ambiente_orq.capacidades(), provedores=ia.provedores_disponiveis(), estado=estado,
                            em_execucao=_orquestrador_em_execucao(estado), historico=executor.historico(),
-                           equipes=executor.EQUIPES_VALIDACAO)
+                           equipes=executor.EQUIPES_VALIDACAO, rdm_abertas=mudancas.abertas(),
+                           rdm_para_commit=mudancas.aprovadas_para_commit())
+
+
+def _problema_da_ia_do_orquestrador(provedor):
+    """Por que o Orquestrador não pode usar esta IA agora: (mensagem em português, detalhe) ou None."""
+    _, _, _, ia = _orquestrador()
+    if provedor not in ia.provedores_disponiveis():
+        return 'A IA escolhida não tem chave configurada no .env.', ''
+    import provedores_ia
+    if not provedores_ia.ativo('orquestrador'):
+        return 'A IA do Agente Orquestrador está desligada. Ligue em Administração › Provedores de IA.', ''
+    try:
+        provedores_ia.conferir_orcamento()
+    except provedores_ia.OrcamentoEsgotado as e:
+        return 'O Orquestrador não pode usar a IA agora', str(e)
+    return None
+
+
+def _disparar_executor(ids, provedor, usuario, equipes, rdm=None):
+    """Abre o Agente Orquestrador executor em segundo plano (a tela e a requisição de mudança usam o mesmo caminho)."""
+    import subprocess
+    import sys as _sys
+    import provedores_ia
+    executor, *_ = _orquestrador()
+    raiz = os.path.dirname(os.path.abspath(__file__))
+    os.makedirs(executor.PASTA_AO_VIVO, exist_ok=True)
+    cmd = [_sys.executable, os.path.join(raiz, 'agentes_orquestrador', 'executor.py'), '--provedor', provedor,
+           '--usuario', usuario, '--ids', *ids, '--equipes', *equipes]
+    if rdm:
+        cmd += ['--rdm', json.dumps(rdm, ensure_ascii=False)]
+    opcoes = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
+    log = open(os.path.join(executor.PASTA_AO_VIVO, 'executor.log'), 'w', encoding='utf-8')
+    ambiente = ambiente_dos_agentes()
+    for nome_provedor, variavel in (('claude', 'ORQUESTRADOR_MODELO_CLAUDE'), ('gemini', 'ORQUESTRADOR_MODELO_GEMINI'),
+                                    ('openai', 'ORQUESTRADOR_MODELO_OPENAI')):
+        modelo_escolhido = provedores_ia.modelo_de_provedor('orquestrador', nome_provedor)  # tela Provedores de IA
+        if modelo_escolhido:
+            ambiente[variavel] = modelo_escolhido
+    subprocess.Popen(cmd, cwd=raiz, stdout=log, stderr=subprocess.STDOUT, env=ambiente, **opcoes)
+
+
+def sincronizar_execucoes_de_codigo():
+    """Leva para a CR o resultado da execução que ela disparou (commit automático ou rollback). Também encerra a CR
+    cuja execução foi parada ou ficou sem sinal (o executor caiu): rollback e Não aplicada."""
+    import time as _time
+    import mudancas
+    executor, *_ = _orquestrador()
+    concluidas = 0
+    for r in mudancas.em_execucao():
+        estado = executor.ler_estado() or {}
+        dono = (estado.get('rdm') or {}).get('id') == r.id
+        iniciada = mudancas.conteudo(r).get('execucao_iniciada') or ''
+        try:
+            minutos = (datetime.now() - datetime.fromisoformat(iniciada)).total_seconds() / 60
+        except ValueError:
+            minutos = 10 ** 6
+        limite = mudancas.MINUTOS_SEM_SINAL_EXECUCAO
+        if dono and estado.get('resultado_rdm'):
+            res = estado['resultado_rdm']
+            mudancas.concluir_execucao(r, res.get('status') == 'aplicada', res.get('motivo', ''), res.get('commit', ''))
+        elif dono and estado.get('status') == 'revertido':
+            mudancas.concluir_execucao(r, False, 'A execução foi parada na tela do Orquestrador: rollback feito, nada mudou no código em uso.')
+        elif dono and (_time.time() - (estado.get('batimento') or 0)) / 60 > limite and \
+                not (estado.get('status') == 'executando' and _orquestrador_em_execucao(estado)):
+            executor.rollback(f"Agente executor ({mudancas.numero(r)})")
+            mudancas.concluir_execucao(r, False, 'A execução foi interrompida (o executor parou de dar sinal): rollback feito, nada mudou no código em uso.')
+        elif not dono and minutos > limite:
+            mudancas.concluir_execucao(r, False, 'O Agente Orquestrador executor não começou a execução desta requisição.')
+        else:
+            continue
+        concluidas += 1
+    return concluidas
+
+
+def _banco_e_copia():
+    """SQLite fora da pasta instance/ deste projeto = cópia (protótipo, cadeia de agentes, testes). As CRs de uma cópia
+    nunca disparam o executor, porque ele corrige e faz push no repositório git real."""
+    uri = app.config.get('SQLALCHEMY_DATABASE_URI') or ''
+    if not uri.startswith('sqlite'):
+        return False  # banco de servidor (MySQL/PostgreSQL): é o da plataforma
+    caminho = uri.split(':///', 1)[-1].split('?', 1)[0]
+    if not os.path.isabs(caminho):
+        caminho = os.path.join(app.instance_path, caminho)  # o Flask-SQLAlchemy resolve o caminho relativo na instance/
+    pasta_instance = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'instance')
+    return os.path.normcase(os.path.dirname(os.path.abspath(caminho))) != os.path.normcase(pasta_instance)
+
+
+def executar_mudancas_de_codigo():
+    """CR de código aprovada e na data agendada → dispara o Agente Orquestrador executor (uma execução por vez).
+    Chamado pelas tarefas agendadas, pelas telas do Orquestrador e de Requisições e logo depois da aprovação.
+    Devolve quantas execuções começou."""
+    import mudancas
+    if os.environ.get('MENTORIA_VALIDACAO') == '1' or os.environ.get('MENTORIA_SEM_EXECUCAO_AUTOMATICA') == '1' or _banco_e_copia():
+        return 0  # validação, protótipo ou testes (cópia do banco): o executor mexe no git real, então nunca dispara daqui
+    sincronizar_execucoes_de_codigo()
+    prontas = mudancas.prontas_para_executar()
+    if not prontas:
+        return 0
+    executor, coletor, ambiente_orq, ia = _orquestrador()
+    r = prontas[0]
+    estado = executor.ler_estado()
+    if mudancas.em_execucao() or _orquestrador_em_execucao(estado) or (estado and estado.get('status') == 'aguardando_confirmacao'):
+        mudancas.anotar_espera(r, 'Aguardando: o Orquestrador tem outra correção em andamento. Começa assim que ela terminar.')
+        return 0
+    capacidade = ambiente_orq.capacidades()
+    if not capacidade['pode_corrigir']:
+        mudancas.anotar_espera(r, f"Aguardando: este ambiente ({capacidade['nome']}) não permite que o executor corrija o código. "
+                                  'A CR roda num ambiente que permita (servidor com git, processos em segundo plano e disco persistente).')
+        return 0
+    dados = mudancas.conteudo(r)
+    disponiveis = ia.provedores_disponiveis()
+    provedor = dados.get('provedor') if dados.get('provedor') in disponiveis else (disponiveis[0] if disponiveis else dados.get('provedor') or 'gemini')
+    problema_ia = _problema_da_ia_do_orquestrador(provedor)
+    if problema_ia:
+        mudancas.anotar_espera(r, 'Aguardando: ' + problema_ia[0] + (f": {problema_ia[1]}." if problema_ia[1] else ''))
+        return 0
+    todas_equipes = [c for c, *_ in executor.EQUIPES_VALIDACAO]
+    equipes = [e for e in (dados.get('equipes') or []) if e in todas_equipes] or todas_equipes
+    ids = [c['id'] for c in dados.get('correcoes') or []]
+    if not mudancas.iniciar_execucao(r):
+        return 0  # outro processo já começou esta CR
+    _disparar_executor(ids, provedor, f"{r.solicitante.nome if r.solicitante else ''} · {mudancas.numero(r)}", equipes,
+                       mudancas.dados_para_o_executor(r))
+    return 1
 
 
 @app.route('/admin/agentes-orquestrador/iniciar', methods=['POST'])
 @login_required
 def iniciar_orquestrador():
-    import subprocess
-    import sys as _sys
     bloqueio = _somente_administrador()
     if bloqueio:
         return bloqueio
@@ -9338,17 +9478,9 @@ def iniciar_orquestrador():
         flash(tt('Este ambiente não permite corrigir o código. Veja os itens em vermelho no quadro do ambiente.', idioma), 'danger')
         return redirect(url_for('agentes_orquestrador'))
     provedor = request.form.get('provedor', 'gemini')
-    if provedor not in ia.provedores_disponiveis():
-        flash(tt('A IA escolhida não tem chave configurada no .env.', idioma), 'warning')
-        return redirect(url_for('agentes_orquestrador'))
-    import provedores_ia
-    if not provedores_ia.ativo('orquestrador'):
-        flash(tt('A IA do Agente Orquestrador está desligada. Ligue em Administração › Provedores de IA.', idioma), 'warning')
-        return redirect(url_for('agentes_orquestrador'))
-    try:
-        provedores_ia.conferir_orcamento()
-    except provedores_ia.OrcamentoEsgotado as e:
-        flash(f"{tt('O Orquestrador não pode usar a IA agora', idioma)}: {e}.", 'warning')
+    problema_ia = _problema_da_ia_do_orquestrador(provedor)
+    if problema_ia:
+        flash(tt(problema_ia[0], idioma) + (f": {problema_ia[1]}." if problema_ia[1] else ''), 'warning')
         return redirect(url_for('agentes_orquestrador'))
     ignorados = executor.ignorados()
     disponiveis = [c['id'] for c in coletor.coletar() if c['id'] not in ignorados]
@@ -9358,19 +9490,7 @@ def iniciar_orquestrador():
         return redirect(url_for('agentes_orquestrador'))
     equipes = [e for e in request.form.getlist('equipes') if e in {c for c, *_ in executor.EQUIPES_VALIDACAO}] or \
         [c for c, *_ in executor.EQUIPES_VALIDACAO]
-    raiz = os.path.dirname(os.path.abspath(__file__))
-    os.makedirs(executor.PASTA_AO_VIVO, exist_ok=True)
-    cmd = [_sys.executable, os.path.join(raiz, 'agentes_orquestrador', 'executor.py'), '--provedor', provedor,
-           '--usuario', current_user.nome, '--ids', *ids, '--equipes', *equipes]
-    opcoes = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
-    log = open(os.path.join(executor.PASTA_AO_VIVO, 'executor.log'), 'w', encoding='utf-8')
-    ambiente = ambiente_dos_agentes()
-    for nome_provedor, variavel in (('claude', 'ORQUESTRADOR_MODELO_CLAUDE'), ('gemini', 'ORQUESTRADOR_MODELO_GEMINI'),
-                                    ('openai', 'ORQUESTRADOR_MODELO_OPENAI')):
-        modelo_escolhido = provedores_ia.modelo_de_provedor('orquestrador', nome_provedor)  # tela Provedores de IA
-        if modelo_escolhido:
-            ambiente[variavel] = modelo_escolhido
-    subprocess.Popen(cmd, cwd=raiz, stdout=log, stderr=subprocess.STDOUT, env=ambiente, **opcoes)
+    _disparar_executor(ids, provedor, current_user.nome, equipes)
     flash(tt('Orquestrador iniciado: as correções são feitas numa cópia do código e validadas pelas equipes antes de qualquer commit.', idioma), 'success')
     return redirect(url_for('agentes_orquestrador'))
 
@@ -9426,8 +9546,21 @@ def confirmar_orquestrador():
     bloqueio = _somente_administrador()
     if bloqueio:
         return bloqueio
+    import mudancas
     executor, *_ = _orquestrador()
-    ok, mensagem = executor.confirmar(current_user.nome)
+    idioma = current_user.idioma
+    r = mudancas.achar(request.form.get('rdm'))
+    if not r or r not in mudancas.aprovadas_para_commit():
+        flash(tt('Escolha uma requisição de mudança de código aprovada (e já na data agendada) para confirmar o commit.', idioma), 'warning')
+        return redirect(url_for('agentes_orquestrador'))
+    rdm = {'numero': mudancas.numero(r, 'pt'), 'titulo': r.titulo, 'aprovador': r.aprovador.nome if r.aprovador else '',
+           'data_solicitacao': r.data_solicitacao.isoformat(timespec='minutes') if r.data_solicitacao else '',
+           'data_agendada': r.data_agendada.isoformat(timespec='minutes') if r.data_agendada else '',
+           'data_aprovacao': r.data_decisao.isoformat(timespec='minutes') if r.data_decisao else ''}
+    ok, mensagem = executor.confirmar(current_user.nome, rdm)
+    if ok:
+        registro = (executor.historico() or [{}])[0]
+        mudancas.registrar_commit(r, current_user, registro.get('commit', ''), registro.get('correcoes', []))
     flash(mensagem, 'success' if ok else 'danger')
     return redirect(url_for('agentes_orquestrador'))
 
@@ -9606,6 +9739,7 @@ def montar_fontes_painel(usuario, idioma, dados):
     fontes = {
         'evolucao': {'titulo': t('titulo_grafico_evolucao', idioma), 'multi': True, 'labels': dados['evolucao_labels'],
                      'series': [serie(t('label_volume_horas', idioma), dados['evolucao_horas']),
+                                serie(tt('Cursos iniciados', idioma), dados.get('evolucao_iniciados', [])),
                                 serie(t('label_cursos_concluidos', idioma), dados['evolucao_cursos'])]},
         'habilidades': {'titulo': t('titulo_grafico_skills', idioma), 'multi': False, 'labels': dados['radar_labels'],
                         'series': [serie(t('label_progresso_curso', idioma), dados['radar_valores'])], 'max': 100},
@@ -9766,39 +9900,218 @@ def parametros_regras():
         return bloqueio
     idioma = current_user.idioma
     if request.method == 'POST':
+        # Toda mudança nesta tela (salvar valores, voltar ao padrão, excluir ou criar regra) só acontece com uma
+        # requisição de mudança (CR) de parâmetros JÁ CRIADA E APROVADA pelo grupo; usada, ela fica Aplicada
+        import mudancas
         motivo = (request.form.get('motivo') or '').strip()
+        criando = request.form.get('acao') == 'criar'
+        r, erro = mudancas.autorizacao_para_parametros(request.form.get('rdm_criar' if criando else 'rdm'), idioma)
+        if erro:
+            flash(tt(erro, idioma), 'warning')
+            return redirect(url_for('parametros_regras'))
+        numero = mudancas.numero(r, 'pt')
+        motivo_cr = f"{motivo} ({numero})" if motivo else numero
         if request.form.get('restaurar'):
             chave = request.form['restaurar']
-            if rn.restaurar(chave, current_user.id, motivo or 'Voltou ao padrão'):
+            if rn.restaurar(chave, current_user.id, motivo_cr):
+                mudancas.registrar_uso(r, current_user, f"{rn.nome_da_regra(chave)}: voltou ao valor padrão")
                 flash(tt('Regra "{nome}" voltou ao valor padrão.', idioma).format(nome=tt(rn.nome_da_regra(chave), idioma)), 'success')
         elif request.form.get('excluir'):
             chave = request.form['excluir']
             nome = rn.nome_da_regra(chave)
-            if rn.excluir(chave, current_user.id, motivo):
+            if rn.excluir(chave, current_user.id, motivo_cr):
+                mudancas.registrar_uso(r, current_user, f"{nome}: regra excluída")
                 flash(tt('Regra "{nome}" excluída.', idioma).format(nome=nome), 'success')
-        elif request.form.get('acao') == 'criar':
+        elif criando:
             erro = rn.criar(request.form.get('nova_chave'), request.form.get('nova_nome'), request.form.get('nova_tipo'),
                             request.form.get('nova_valor'), request.form.get('nova_descricao'), current_user.id)
             if erro:
                 flash(tt(erro, idioma), 'warning')
             else:
+                mudancas.registrar_uso(r, current_user, f"Regra nova: {request.form.get('nova_nome')} ({request.form.get('nova_chave')})")
                 flash(tt('Regra nova criada. O sistema já pode usá-la em novas funcionalidades.', idioma), 'success')
         else:
             valores = {k[6:]: v for k, v in request.form.items() if k.startswith('valor_')}
-            alteradas, erros = rn.salvar_varios(valores, current_user.id, motivo)
+            mudou, erros = rn.preparar_varios(valores)
             if erros:
                 for chave, erro in erros.items():
                     flash(f"{tt(rn.nome_da_regra(chave), idioma)}: {tt(erro, idioma)}", 'warning')
                 flash(tt('Nada foi gravado. Corrija os valores indicados.', idioma), 'danger')
-            elif alteradas:
-                flash(tt('{n} regra(s) atualizada(s). Passam a valer a partir de agora.', idioma).format(n=len(alteradas)), 'success')
-            else:
+            elif not mudou:
                 flash(tt('Nenhum valor foi alterado.', idioma), 'info')
+            else:
+                alteradas, _ = rn.salvar_varios(valores, current_user.id, motivo_cr)
+                mudancas.registrar_uso(r, current_user, '\n'.join(f"{rn.nome_da_regra(c)}: {a} → {n}" for c, (a, n) in mudou.items()))
+                flash(tt('{n} regra(s) atualizada(s) com a {numero}. Passam a valer a partir de agora.', idioma)
+                      .format(n=len(alteradas), numero=mudancas.numero(r, idioma)), 'success')
         return redirect(url_for('parametros_regras'))
 
     from models import HistoricoParametro
+    import mudancas
+    mudancas.aplicar_vencidas()  # aprovadas cuja data agendada já chegou
     return render_template('parametros_regras.html', itens=rn.listar(), grupos=rn.GRUPOS, tipos=rn.TIPOS, historico=rn.historico(),
-                           nome_da_regra=rn.nome_da_regra, total_historico=HistoricoParametro.query.count())
+                           nome_da_regra=rn.nome_da_regra, total_historico=HistoricoParametro.query.count(),
+                           rdm_pendentes=mudancas.abertas('parametros'))
+
+
+# ==============================================================================
+# REQUISIÇÕES DE MUDANÇA (RDM / CR / SC): pedido, aprovação do grupo e histórico
+# ==============================================================================
+@app.context_processor
+def _requisicoes_de_mudanca_no_template():
+    import mudancas
+    idioma = getattr(current_user, 'idioma', 'pt') if current_user.is_authenticated else 'pt'
+    return {'rdm_numero': lambda r: mudancas.numero(r, idioma), 'rdm_prefixo': lambda: mudancas.prefixo(idioma),
+            'rdm_grupo': mudancas.nome_do_grupo, 'rdm_tipos': lambda: mudancas.TIPOS, 'rdm_conteudo': mudancas.conteudo,
+            'rdm_pode_decidir': lambda r: current_user.is_authenticated and mudancas.pode_decidir(current_user, r),
+            'rdm_pode_ver': lambda: current_user.is_authenticated and mudancas.pode_ver(current_user),
+            'rdm_exemplo': lambda: f"{mudancas.prefixo(idioma)}-{datetime.now().year}-0001",
+            'rdm_form_correcoes': _correcoes_para_cr, 'rdm_form_regras': _regras_para_cr,
+            'rdm_form_provedores': _provedores_para_cr, 'rdm_form_equipes': _equipes_para_cr,
+            'rdm_executavel': mudancas.executavel, 'rdm_hora_limite': mudancas.HORA_LIMITE_EXECUCAO_CODIGO}
+
+
+def _executar_mudancas_com_seguranca():
+    """A execução automática das CRs de código nunca derruba a tela que a chamou."""
+    try:
+        return executar_mudancas_de_codigo()
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"Execução das requisições de mudança de código falhou: {e}")
+        return 0
+
+
+def _provedores_para_cr():
+    try:
+        return _orquestrador()[3].provedores_disponiveis()
+    except Exception:
+        return []
+
+
+def _equipes_para_cr():
+    try:
+        return _orquestrador()[0].EQUIPES_VALIDACAO
+    except Exception:
+        return []
+
+
+def _correcoes_para_cr():
+    """Correções pedidas pelos agentes que ainda estão pendentes (as mesmas da tela do Orquestrador, sem as ignoradas)."""
+    try:
+        executor, coletor, *_ = _orquestrador()
+        ignoradas = executor.ignorados()
+        return [c for c in coletor.coletar() if c['id'] not in ignoradas]
+    except Exception:
+        return []
+
+
+def _regras_para_cr():
+    import regras_negocio as rn
+    return rn.listar()
+
+
+def _voltar_mudanca(padrao='mudancas_view'):
+    destino = request.form.get('voltar') or ''
+    return redirect(destino if destino.startswith('/') and not destino.startswith('//') else url_for(padrao))
+
+
+@app.route('/admin/mudancas')
+@login_required
+def mudancas_view():
+    import mudancas
+    if not mudancas.pode_ver(current_user):
+        flash("Acesso Negado.", "danger")
+        return redirect(url_for('dashboard'))
+    mudancas.aplicar_vencidas()
+    _executar_mudancas_com_seguranca()
+    return render_template('mudancas.html', abertas=mudancas.abertas(), todas=mudancas.todas(), membros=mudancas.membros())
+
+
+@app.route('/admin/mudancas/nova', methods=['POST'])
+@login_required
+def criar_mudanca():
+    import mudancas
+    idioma = current_user.idioma
+    if not mudancas.pode_ver(current_user):
+        flash("Acesso Negado.", "danger")
+        return redirect(url_for('dashboard'))
+    data_agendada = None
+    if request.form.get('data_agendada'):
+        try:
+            data_agendada = datetime.strptime(request.form['data_agendada'], '%Y-%m-%dT%H:%M')
+        except ValueError:
+            flash(tt('Data agendada inválida.', idioma), 'warning')
+            return _voltar_mudanca()
+    descricao = (request.form.get('descricao') or '').strip()
+    tipo = request.form.get('tipo', 'outro')
+    correcoes = set(request.form.getlist('correcoes')) if tipo == 'codigo' else set()
+    conteudo = None
+    if tipo == 'parametros':
+        import regras_negocio as rn
+        valores = {k[5:]: v.strip() for k, v in request.form.items() if k.startswith('novo_') and v.strip()}
+        if valores:
+            mudou, erros = rn.preparar_varios(valores)
+            if erros:
+                for chave, erro_regra in erros.items():
+                    flash(f"{tt(rn.nome_da_regra(chave), idioma)}: {tt(erro_regra, idioma)}", 'warning')
+                return _voltar_mudanca()
+            if mudou:
+                conteudo = {'valores': mudou, 'motivo': (request.form.get('justificativa') or '').strip()}
+                descricao = (descricao + '\n\n' if descricao else '') + '\n'.join(
+                    f"{rn.nome_da_regra(c)}: {a} → {n}" for c, (a, n) in mudou.items())
+    if correcoes:
+        _, coletor, *_ = _orquestrador()
+        escolhidas = [c for c in coletor.coletar() if c['id'] in correcoes]
+        executor, *_ = _orquestrador()
+        todas_equipes = [c for c, *_ in executor.EQUIPES_VALIDACAO]
+        provedor = request.form.get('provedor') if request.form.get('provedor') in ('gemini', 'claude', 'openai') else None
+        equipes = [e for e in request.form.getlist('equipes') if e in todas_equipes] or todas_equipes
+        conteudo = {'correcoes': [{'id': c['id'], 'titulo': c['titulo'], 'equipe': c['equipe_nome']} for c in escolhidas],
+                    'provedor': provedor, 'equipes': equipes}
+        descricao = (descricao + '\n\n' if descricao else '') + '\n'.join(f"- [{c['equipe_nome']}] {c['titulo']}" for c in escolhidas)
+        if data_agendada and data_agendada.hour >= mudancas.HORA_LIMITE_EXECUCAO_CODIGO:
+            flash(tt('Atenção: a execução com os testes das equipes leva horas e, agendada a partir das {hora}h, pode virar a meia-noite.', idioma)
+                  .format(hora=mudancas.HORA_LIMITE_EXECUCAO_CODIGO), 'warning')
+    r, erro = mudancas.criar(tipo, request.form.get('titulo'), current_user, descricao=descricao,
+                             justificativa=request.form.get('justificativa'), risco=request.form.get('risco'),
+                             plano_rollback=request.form.get('plano_rollback'), data_agendada=data_agendada, conteudo=conteudo)
+    if erro:
+        flash(tt(erro, idioma), 'warning')
+    else:
+        flash(tt('{numero} criada: aguardando aprovação do grupo {grupo}.', idioma).format(numero=mudancas.numero(r, idioma), grupo=r.grupo_aprovacao), 'success')
+    return _voltar_mudanca()
+
+
+@app.route('/admin/mudancas/<int:rdm_id>/decidir', methods=['POST'])
+@login_required
+def decidir_mudanca(rdm_id):
+    import mudancas
+    from models import RequisicaoMudanca
+    if not mudancas.pode_ver(current_user):
+        flash("Acesso Negado.", "danger")
+        return redirect(url_for('dashboard'))
+    r = db.session.get(RequisicaoMudanca, rdm_id)
+    ok, mensagem = mudancas.decidir(r, current_user, request.form.get('decisao') == 'aprovar', request.form.get('motivo'))
+    flash(tt(mensagem, current_user.idioma), 'success' if ok else 'warning')
+    if ok and r.status == mudancas.APROVADA and mudancas.executavel(r):
+        if _executar_mudancas_com_seguranca():
+            flash(tt('O Agente Orquestrador executor começou esta requisição: o commit sai sozinho se todas as equipes aprovarem.', current_user.idioma), 'info')
+        elif r.status == mudancas.APROVADA and r.resultado:
+            flash(tt(r.resultado, current_user.idioma), 'info')
+    return _voltar_mudanca()
+
+
+@app.route('/admin/mudancas/<int:rdm_id>/cancelar', methods=['POST'])
+@login_required
+def cancelar_mudanca(rdm_id):
+    import mudancas
+    from models import RequisicaoMudanca
+    if not mudancas.pode_ver(current_user):
+        flash("Acesso Negado.", "danger")
+        return redirect(url_for('dashboard'))
+    ok, mensagem = mudancas.cancelar(db.session.get(RequisicaoMudanca, rdm_id), current_user)
+    flash(tt(mensagem, current_user.idioma), 'success' if ok else 'warning')
+    return _voltar_mudanca()
 
 
 @app.route('/admin/perfis', methods=['GET', 'POST'])
@@ -10061,7 +10374,7 @@ MODULOS_TRILHA_PADRAO = [
 </ul>"""),
     ("A banca de avaliação", """
 <p>A nota final do TCC segue a fórmula oficial:</p>
-<p class="fw-bold">Nota final = média ponderada de Escrito, Apresentação e Visual — pesos e nota de aprovação em Administração › Parâmetros de regras (padrão 40% / 40% / 20%, aprovado a partir de 7,0).</p>
+<p class="fw-bold">Nota final = média ponderada de Escrito, Apresentação e Visual — pesos e nota de aprovação em Sistema › Parâmetros de regras (padrão 40% / 40% / 20%, aprovado a partir de 7,0).</p>
 <ul>
 <li>Cada avaliador registra suas notas com comentários e justificativas.</li>
 <li>As perguntas feitas aos jovens e as respostas deles ficam registradas para feedback.</li>
@@ -10215,8 +10528,6 @@ def _rotinas_de_dados_ao_iniciar():
         db.session.rollback()
     migrar_respostas_seguranca()
     garantir_modulos_trilha_tcc()
-    import backup_servico
-    backup_servico.migrar_agendamentos_antigos()
     try:
         import conhecimento
         conhecimento.garantir_fontes_padrao()
@@ -10246,10 +10557,11 @@ def _versao_tema():
 
 app.jinja_env.globals['versao_tema'] = _versao_tema()
 
+import cliente_backup  # noqa: E402
+app.jinja_env.globals['painel_backup'] = cliente_backup.endereco_do_painel
+
 
 if __name__ == '__main__':
-    # Liga a tarefa de backup automático em segundo plano
-    iniciar_agendador(app)
     # O servidor de desenvolvimento não anuncia versões do Werkzeug/Python no cabeçalho Server
     from werkzeug.serving import WSGIRequestHandler
     WSGIRequestHandler.server_version, WSGIRequestHandler.sys_version = 'Mentoria', ''

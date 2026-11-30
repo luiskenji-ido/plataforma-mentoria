@@ -1,0 +1,202 @@
+{# Requisição de mudança (RDM / CR / SC): peças usadas em Requisições de mudança, Parâmetros de regras e no Orquestrador.
+   Importar com: {% import '_mudancas.html' as rdm with context %} #}
+
+{% macro botao_criar(tipo='outro') %}
+<button type="button" class="btn btn-outline-primary fw-bold" data-bs-toggle="modal" data-bs-target="#modalNovaRdm" data-rdm-tipo="{{ tipo }}" id="btnCriarRdm">
+    <i class="bi bi-clipboard-plus"></i> {{ tt('Criar Requisição de Mudança') }}</button>
+{% endmacro %}
+
+{% macro formulario(correcoes=[], regras=[], tipo_padrao='codigo', voltar='') %}
+<div class="modal fade" id="modalNovaRdm" tabindex="-1" aria-labelledby="tituloNovaRdm" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form method="POST" action="{{ url_for('criar_mudanca') }}" class="modal-content">
+            <input type="hidden" name="voltar" value="{{ voltar }}">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="tituloNovaRdm"><i class="bi bi-clipboard-plus"></i> {{ tt('Criar Requisição de Mudança') }} ({{ rdm_prefixo() }})</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ tt('Fechar') }}"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info small py-2"><i class="bi bi-info-circle"></i>
+                    {{ tt('O pedido fica Aguardando aprovação do grupo') }} <b>{{ rdm_grupo() or '—' }}</b>. {{ tt('Quem pede não aprova a própria requisição.') }}</div>
+                <div class="row g-3">
+                    <div class="col-12"><label class="form-label" for="rdmTitulo">{{ tt('Título') }}</label>
+                        <input class="form-control" name="titulo" id="rdmTitulo" required minlength="5" maxlength="200" placeholder="{{ tt('Ex.: corrigir as consultas repetidas da tela Cadastros') }}"></div>
+                    <div class="col-md-8"><label class="form-label" for="rdmTipo">{{ tt('A mudança é em') }}</label>
+                        <select class="form-select" name="tipo" id="rdmTipo">
+                            <option value="codigo" {{ 'selected' if tipo_padrao != 'parametros' }}>{{ tt('Orquestrador (correções pedidas pelos agentes)') }}</option>
+                            <option value="parametros" {{ 'selected' if tipo_padrao == 'parametros' }}>{{ tt('Parâmetros e regras') }}</option>
+                        </select></div>
+                    <div class="col-md-4"><label class="form-label" for="rdmRisco">{{ tt('Risco') }}</label>
+                        <select class="form-select" name="risco" id="rdmRisco">{% for r in ['Baixo', 'Médio', 'Alto'] %}<option value="{{ r }}">{{ tt(r) }}</option>{% endfor %}</select></div>
+
+                    <!-- Orquestrador: as correções que ainda estão pendentes (as mesmas de "Correções pedidas pelos agentes") -->
+                    <div class="col-12" id="rdmPainelCodigo" data-rdm-painel="codigo">
+                        <span class="form-label d-block">{{ tt('Correções pedidas pelos agentes') }} ({{ correcoes|length }}) · <span class="text-muted fw-normal">{{ tt('marque as que entram nesta mudança') }}</span></span>
+                        <div class="border rounded p-2 small" style="max-height: 220px; overflow-y: auto;">
+                            {% for c in correcoes %}
+                            <div class="form-check"><input class="form-check-input" type="checkbox" name="correcoes" value="{{ c.id }}" id="rdmCorr_{{ c.id }}">
+                                <label class="form-check-label" for="rdmCorr_{{ c.id }}"><b>{{ tt(c.severidade) }}</b> · {{ c.titulo }} <span class="text-muted">({{ tt(c.equipe_nome) }} · {{ c.agente }})</span></label></div>
+                            {% else %}<div class="text-muted">{{ tt('Nenhuma correção pendente: as últimas execuções das equipes não pediram correções.') }}</div>{% endfor %}
+                        </div>
+                        {% set provedores_cr = rdm_form_provedores() %}
+                        <div class="d-flex flex-wrap gap-3 mt-2 small align-items-center">
+                            <span class="fw-bold">{{ tt('IA') }}:</span>
+                            {% for chave, nome in [('gemini', 'Gemini'), ('claude', 'Claude'), ('openai', 'ChatGPT')] %}
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="radio" name="provedor" value="{{ chave }}" id="rdmIa_{{ chave }}"
+                                       {% if chave not in provedores_cr %}disabled{% elif chave == provedores_cr[0] %}checked{% endif %}>
+                                <label class="form-check-label" for="rdmIa_{{ chave }}">{{ nome }}{% if chave not in provedores_cr %} <span class="text-muted">({{ tt('sem chave') }})</span>{% endif %}</label>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        <div class="d-flex flex-wrap gap-3 mt-1 small align-items-center">
+                            <span class="fw-bold">{{ tt('Equipes que validam') }}:</span>
+                            {% for e in rdm_form_equipes() %}
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="checkbox" name="equipes" value="{{ e[0] }}" id="rdmEq_{{ e[0] }}" checked>
+                                <label class="form-check-label" for="rdmEq_{{ e[0] }}">{{ tt(e[1]) }}</label>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        <div class="alert alert-light border small mt-2 mb-0 d-flex gap-2" id="rdmComoExecuta"><i class="bi bi-robot mt-1"></i>
+                            <div>{{ tt('Aprovada, na data agendada (ou logo após a aprovação) o Agente Orquestrador executor corrige numa cópia, as equipes validam e, se todas aprovarem, o commit sai sozinho com o número da requisição. Se alguma reprovar, o rollback é automático e nada muda no código em uso.') }}</div></div>
+                        </div>
+
+                    <!-- Parâmetros e regras: cada regra com o valor atual; preencha só o valor novo das que vão mudar -->
+                    <div class="col-12 d-none" id="rdmPainelParametros" data-rdm-painel="parametros">
+                        <span class="form-label d-block">{{ tt('Regras') }} · <span class="text-muted fw-normal">{{ tt('preencha o valor novo só das regras que vão mudar') }}</span></span>
+                        <div class="border rounded small" style="max-height: 260px; overflow-y: auto;">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead><tr><th>{{ tt('Regra') }}</th><th>{{ tt('Valor atual') }}</th><th style="width: 150px;">{{ tt('Valor novo') }}</th></tr></thead>
+                                <tbody>
+                                    {% for p in regras %}
+                                    <tr><td><label class="mb-0" for="rdmNovo_{{ p.chave }}">{{ tt(p.nome) }}</label>{% if p.personalizado %} <span class="badge bg-info-subtle text-info-emphasis border">{{ tt('criada pela gestão') }}</span>{% endif %}</td>
+                                        <td class="text-nowrap">{{ tt('Sim') if p.valor is sameas true else (tt('Não') if p.valor is sameas false else p.valor) }} <span class="text-muted">{{ tt(p.unidade) }}</span></td>
+                                        <td>{% if p.tipo == 'sim_nao' %}
+                                            <select class="form-select form-select-sm" name="novo_{{ p.chave }}" id="rdmNovo_{{ p.chave }}"><option value="">—</option><option value="sim">{{ tt('Sim') }}</option><option value="nao">{{ tt('Não') }}</option></select>
+                                            {% else %}<input class="form-control form-control-sm" name="novo_{{ p.chave }}" id="rdmNovo_{{ p.chave }}" maxlength="500"
+                                                   {% if p.tipo in ('inteiro', 'decimal') %}inputmode="decimal"{% endif %} placeholder="{{ p.valor }}">{% endif %}</td></tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="form-text">{{ tt('Com valores preenchidos, eles passam a valer sozinhos na aprovação (ou na data agendada). Sem valores, a CR aprovada autoriza a mudança feita na tela Parâmetros de regras com o número dela.') }}</div></div>
+
+                    <div class="col-12"><label class="form-label" for="rdmDescricao">{{ tt('O que vai mudar') }}</label>
+                        <textarea class="form-control" name="descricao" id="rdmDescricao" rows="3" maxlength="5000"></textarea></div>
+                    <div class="col-12"><label class="form-label" for="rdmJustificativa">{{ tt('Por que mudar (justificativa)') }}</label>
+                        <textarea class="form-control" name="justificativa" id="rdmJustificativa" rows="2" maxlength="3000"></textarea></div>
+                    <div class="col-md-6"><label class="form-label" for="rdmData">{{ tt('Data agendada para aplicar') }} <span class="text-muted fw-normal">· {{ tt('opcional') }}</span></label>
+                        <input type="datetime-local" class="form-control" name="data_agendada" id="rdmData" data-hora-limite="{{ rdm_hora_limite }}">
+                        <div class="form-text">{{ tt('Vazio: aplica assim que for aprovada.') }}</div>
+                        <div class="form-text text-warning-emphasis d-none" id="rdmAvisoMeiaNoite"><i class="bi bi-moon"></i>
+                            {{ tt('A execução com os testes das equipes leva horas: agendada a partir das {hora}h, ela pode virar a meia-noite.') | replace('{hora}', rdm_hora_limite|string) }}</div></div>
+                    <div class="col-md-6"><label class="form-label" for="rdmRollback">{{ tt('Plano de rollback') }}</label>
+                        <textarea class="form-control" name="plano_rollback" id="rdmRollback" rows="2" maxlength="3000" placeholder="{{ tt('Como voltar atrás se der errado') }}"></textarea></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ tt('Cancelar') }}</button>
+                <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-send"></i> {{ tt('Enviar para aprovação') }}</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const modal = document.getElementById('modalNovaRdm');
+    if (!modal) return;
+    const tipo = document.getElementById('rdmTipo');
+    // Mostra só a lista do que foi escolhido (Orquestrador ou Parâmetros e regras); a outra não vai junto no envio
+    function mostrar() {
+        modal.querySelectorAll('[data-rdm-painel]').forEach(function (painel) {
+            const ativo = painel.dataset.rdmPainel === tipo.value;
+            painel.classList.toggle('d-none', !ativo);
+            painel.querySelectorAll('input, select').forEach(function (campo) { campo.disabled = !ativo; });
+        });
+    }
+    tipo.addEventListener('change', mostrar);
+    // Orquestrador agendado tarde: avisa que a execução pode virar a meia-noite
+    const data = document.getElementById('rdmData'), aviso = document.getElementById('rdmAvisoMeiaNoite');
+    function conferirHora() {
+        const hora = data.value ? parseInt(data.value.slice(11, 13), 10) : -1;
+        aviso.classList.toggle('d-none', !(tipo.value === 'codigo' && hora >= parseInt(data.dataset.horaLimite, 10)));
+    }
+    data.addEventListener('change', conferirHora);
+    tipo.addEventListener('change', conferirHora);
+    modal.addEventListener('show.bs.modal', function (e) {
+        const escolhido = e.relatedTarget && e.relatedTarget.dataset.rdmTipo;
+        if (escolhido === 'codigo' || escolhido === 'parametros') tipo.value = escolhido;
+        mostrar();
+    });
+    mostrar();
+});
+</script>
+{% endmacro %}
+
+{% macro cor_status(status) %}{{ {'Aguardando aprovação': 'bg-warning', 'Aprovada': 'bg-primary', 'Em execução': 'bg-info text-dark', 'Reprovada': 'bg-danger', 'Aplicada': 'bg-success', 'Não aplicada': 'bg-danger', 'Cancelada': 'bg-secondary'}.get(status, 'bg-secondary') }}{% endmacro %}
+
+{% macro data(d) %}{{ d.strftime('%d/%m/%Y %H:%M') if d else '—' }}{% endmacro %}
+
+{% macro acoes(r, voltar='') %}
+{% if rdm_pode_decidir(r) %}
+<form method="POST" action="{{ url_for('decidir_mudanca', rdm_id=r.id) }}" class="d-inline">
+    <input type="hidden" name="voltar" value="{{ voltar }}"><input type="hidden" name="decisao" value="aprovar">
+    <button class="btn btn-sm btn-success fw-bold" type="submit"><i class="bi bi-check2"></i> {{ tt('Aprovar') }}</button></form>
+<form method="POST" action="{{ url_for('decidir_mudanca', rdm_id=r.id) }}" class="d-inline"
+      onsubmit="this.motivo.value = prompt({{ tt('Motivo da reprovação:') | tojson }}) || ''; return this.motivo.value.trim().length > 2;">
+    <input type="hidden" name="voltar" value="{{ voltar }}"><input type="hidden" name="decisao" value="reprovar"><input type="hidden" name="motivo">
+    <button class="btn btn-sm btn-outline-danger fw-bold" type="submit"><i class="bi bi-x-lg"></i> {{ tt('Reprovar') }}</button></form>
+{% elif r.status == 'Aguardando aprovação' and r.solicitante_id == current_user.id %}
+<span class="small text-muted">{{ tt('Aguardando outro membro do grupo') }}</span>
+{% endif %}
+{% if r.status in ['Aguardando aprovação', 'Aprovada'] and (r.solicitante_id == current_user.id or current_user.tipo_usuario in PERFIS_ADMINISTRACAO_SISTEMA) %}
+<form method="POST" action="{{ url_for('cancelar_mudanca', rdm_id=r.id) }}" class="d-inline" onsubmit="return confirm({{ tt('Cancelar esta requisição de mudança?') | tojson }})">
+    <input type="hidden" name="voltar" value="{{ voltar }}">
+    <button class="btn btn-sm btn-outline-secondary" type="submit">{{ tt('Cancelar') }}</button></form>
+{% endif %}
+{% endmacro %}
+
+{% macro pendentes(lista, titulo, voltar='', id_cartao='cardRdmPendentes') %}
+<div class="card shadow-sm border-0 mb-3" id="{{ id_cartao }}">
+    <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span><i class="bi bi-hourglass-split"></i> {{ titulo }} ({{ lista|length }})</span>
+        <span class="small text-muted fw-normal">{{ tt('Grupo de aprovação') }}: <b>{{ rdm_grupo() or '—' }}</b></span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle small mb-0">
+            <thead><tr><th>{{ tt('Número') }}</th><th>{{ tt('Mudança') }}</th><th>{{ tt('Solicitante') }}</th><th>{{ tt('Solicitada em') }}</th>
+                <th>{{ tt('Agendada para') }}</th><th>{{ tt('Status') }}</th><th class="text-end">{{ tt('Ação') }}</th></tr></thead>
+            <tbody>
+                {% for r in lista %}
+                <tr id="rdm_{{ r.id }}">
+                    <td class="text-nowrap fw-bold">{{ rdm_numero(r) }}</td>
+                    <td><b>{{ r.titulo }}</b><div class="text-muted">{{ tt(rdm_tipos().get(r.tipo, r.tipo)) }} · {{ tt('Risco') }} {{ tt(r.risco) }}</div>
+                        {% set itens = rdm_conteudo(r) %}
+                        {% if r.descricao or itens.valores or r.justificativa or r.plano_rollback %}
+                        <details><summary class="text-primary">{{ tt('Detalhes') }}</summary>
+                            {% if r.descricao %}<div style="white-space: pre-line;">{{ r.descricao }}</div>{% endif %}
+                            {% for chave, (antes, depois) in (itens.valores or {}).items() %}<div><code>{{ chave }}</code>: {{ antes }} → <b>{{ depois }}</b></div>{% endfor %}
+                            {% if r.justificativa %}<div><b>{{ tt('Justificativa') }}:</b> {{ r.justificativa }}</div>{% endif %}
+                            {% if r.plano_rollback %}<div><b>{{ tt('Plano de rollback') }}:</b> {{ r.plano_rollback }}</div>{% endif %}
+                            {% if rdm_executavel(r) %}<div><b>{{ tt('IA') }}:</b> {{ {'gemini': 'Gemini', 'claude': 'Claude', 'openai': 'ChatGPT'}.get(itens.provedor, itens.provedor or '—') }}
+                                · <b>{{ tt('Equipes que validam') }}:</b> {{ (itens.equipes or [])|length }}</div>{% endif %}
+                        </details>{% endif %}
+                        {% if rdm_executavel(r) %}<div class="text-muted"><i class="bi bi-robot"></i> {{ tt('Executada sozinha pelo Agente Orquestrador executor') }}</div>{% endif %}
+                        {% if r.resultado and r.status in ['Aprovada', 'Em execução'] %}<div class="small mt-1 {{ 'text-info-emphasis' if r.status == 'Em execução' else 'text-warning-emphasis' }}">
+                            <i class="bi {{ 'bi-hourglass-split' if r.status == 'Em execução' else 'bi-pause-circle' }}"></i> {{ tt(r.resultado) }}</div>{% endif %}</td>
+                    <td>{{ r.solicitante.nome if r.solicitante else '—' }}</td>
+                    <td class="text-nowrap">{{ data(r.data_solicitacao) }}</td>
+                    <td class="text-nowrap">{{ data(r.data_agendada) if r.data_agendada else tt('ao aprovar') }}</td>
+                    <td><span class="badge {{ cor_status(r.status) }}">{{ tt(r.status) }}</span>
+                        {% if r.aprovador %}<div class="text-muted">{{ r.aprovador.nome }}</div>{% endif %}</td>
+                    <td class="text-end text-nowrap">{{ acoes(r, voltar) }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center text-muted py-3">{{ tt('Nenhuma requisição de mudança pendente.') }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endmacro %}

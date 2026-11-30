@@ -37,7 +37,7 @@ MINIMO_CARACTERES_SECRET_KEY = 32  # SECRET_KEY curta é trocada por uma nova (s
 LIMITE_UPLOAD_MB = 50  # maior arquivo aceito (backups, entregas de TCC e currículos)
 
 # Limite de requisições POST por IP: endpoint -> (máximo, janela em segundos)
-LIMITES = {"login": (30, 60), "recuperar_senha": (15, 60), "chat_ia": (20, 60), "convidado_reuniao": (30, 60)}
+LIMITES = {"login": (30, 60), "verificar_mfa": (20, 60), "primeiro_acesso": (10, 60), "login_google": (20, 60), "recuperar_senha": (15, 60), "chat_ia": (20, 60), "convidado_reuniao": (30, 60)}
 
 # Origens externas que as páginas usam (bibliotecas de CDN, fontes e ícones)
 CDNS = "https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com"
@@ -76,8 +76,28 @@ document.addEventListener('submit',function(ev){{por(ev.target)}},true);
 
 
 # ------------------------------------------------------------------------------ chave secreta
+NOME_SERVIDOR = "Mentoria"  # cabeçalho Server: não anuncia o servidor nem versões
+
+
+class ChaveSecretaAusente(RuntimeError):
+    """A plataforma não sobe sem uma SECRET_KEY válida onde o disco não guarda o arquivo da chave (contêiner)."""
+
+
+def exige_secret_key_no_ambiente():
+    """Contêiner (várias réplicas, disco que some a cada reinício): a chave PRECISA vir do ambiente. Uma chave gerada em
+    arquivo seria diferente em cada réplica e a cada reinício: sessões cairiam e as credenciais cifradas no banco ficariam
+    ilegíveis. A imagem liga MENTORIA_CONTEINER=1; MENTORIA_EXIGIR_SECRET_KEY=1 força a regra em qualquer lugar."""
+    return os.environ.get("MENTORIA_CONTEINER") == "1" or os.environ.get("MENTORIA_EXIGIR_SECRET_KEY") == "1"
+
+
 def carregar_chave_secreta(pasta_instance):
     chave = os.environ.get("SECRET_KEY", "").strip()
+    if exige_secret_key_no_ambiente():
+        if len(chave) < MINIMO_CARACTERES_SECRET_KEY:
+            raise ChaveSecretaAusente(
+                f"Defina SECRET_KEY no ambiente com pelo menos {MINIMO_CARACTERES_SECRET_KEY} caracteres "
+                '(ex.: python -c "import secrets; print(secrets.token_hex(32))").')
+        return chave
     if chave:
         return chave
     caminho = os.path.join(pasta_instance, ".secret_key")
@@ -134,7 +154,58 @@ class LimitadorRequisicoes:
             return True, 0
 
 
-limitador = LimitadorRequisicoes()
+class LimitadorRedis:
+    """Janela fixa no Redis, compartilhada por todas as réplicas (REDIS_URL). Se o Redis cair, cai para o limitador
+    em memória deste processo (o login continua funcionando, só o limite deixa de ser global) e registra um aviso."""
+
+    def __init__(self, cliente, reserva=None, relogio=time.time):
+        self.cliente = cliente
+        self.reserva = reserva or LimitadorRequisicoes()
+        self.relogio = relogio
+
+    @staticmethod
+    def _parte(valor):
+        return re.sub(r"[^A-Za-z0-9_.:\-]", "_", str(valor))[:80]
+
+    def permitir(self, chave, maximo, janela):
+        agora = self.relogio()
+        inicio_janela = int(agora // janela)
+        partes = chave if isinstance(chave, (tuple, list)) else (chave,)
+        nome = "mentoria:limite:" + ":".join(self._parte(p) for p in partes) + f":{inicio_janela}"
+        try:
+            pipe = self.cliente.pipeline()
+            pipe.incr(nome)
+            pipe.expire(nome, int(janela) + 1)
+            contagem = pipe.execute()[0]
+        except Exception as erro:
+            import logging
+
+            logging.getLogger("seguranca").warning("Redis indisponível para o limite de tentativas (%s); usando o limite local",
+                                                   type(erro).__name__)
+            return self.reserva.permitir(chave, maximo, janela)
+        if contagem > maximo:
+            return False, int(janela - (agora % janela)) + 1
+        return True, 0
+
+
+def criar_limitador():
+    """Redis quando REDIS_URL existe (contêiner com várias réplicas); senão, memória do processo."""
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url:
+        return LimitadorRequisicoes()
+    import redis
+
+    cliente = redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2, health_check_interval=30)
+    return LimitadorRedis(cliente)
+
+
+def verificar_redis():
+    """Prontidão: PING no Redis (só quando o limitador usa Redis)."""
+    if isinstance(limitador, LimitadorRedis):
+        limitador.cliente.ping()
+
+
+limitador = criar_limitador()
 
 
 def ip_do_cliente():
@@ -292,7 +363,8 @@ def configurar_seguranca(app, traduzir=None):
         resposta.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
         if request.is_secure or EM_PRODUCAO:
             resposta.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        resposta.headers["Server"] = "Mentoria"
+        if "gunicorn.socket" not in request.environ:  # sob o gunicorn, quem escreve o Server é o gunicorn.conf.py
+            resposta.headers["Server"] = NOME_SERVIDOR
         # Token CSRF em todo formulário POST das páginas HTML
         if (resposta.mimetype == "text/html" and resposta.status_code == 200 and not resposta.direct_passthrough
                 and not resposta.is_streamed):

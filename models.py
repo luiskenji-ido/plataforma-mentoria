@@ -53,7 +53,14 @@ class Usuario(db.Model, UserMixin):
     perfil_aluno = db.Column(TextoLongo, nullable=True)
     objetivo_principal = db.Column(TextoLongo, nullable=True)
     expectativa_mentoria = db.Column(TextoLongo, nullable=True)
-    
+    # MFA (app autenticador, TOTP): segredo cifrado com a SECRET_KEY, códigos de recuperação guardados só como hash
+    mfa_ativo = db.Column(db.Boolean, default=False, nullable=False, server_default=db.false())
+    mfa_segredo = db.Column(db.String(255), nullable=True)
+    mfa_codigos_recuperacao = db.Column(TextoLongo, nullable=True)   # JSON: lista de sha256 dos códigos ainda não usados
+    mfa_ultimo_passo = db.Column(db.Integer, nullable=True)           # último código aceito (o mesmo código não vale duas vezes)
+    mfa_ativado_em = db.Column(db.DateTime, nullable=True)
+    mfa_desvio = db.Column(db.Integer, nullable=True)                 # relógio do celular − do servidor, em passos de 30 s
+
     # -------------------------------------------------------------
     # A LIGAÇÃO OFICIAL: Isso diz ao banco que um Aluno tem uma lista
     # de mentores, baseada naquela tabela ponte que criamos lá em cima!
@@ -302,21 +309,11 @@ class SegurancaUsuario(db.Model):
 
 
 # ==============================================================================
-# 10. TABELA: Histórico de Solicitações de Mentoria (Fila de Aprovação)
-# ==============================================================================
-class SolicitacaoMentoria(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    nome = db.Column(db.String(100), nullable=False)
-    email = db.Column(db.String(120), nullable=False)
-    motivo = db.Column(TextoLongo, nullable=False)
-    status = db.Column(db.String(20), default='Pendente') # Pendente, Aprovado, Negado
-    data_solicitacao = db.Column(db.DateTime, default=datetime.utcnow)
-
-
-# ==============================================================================
 # 11. TABELA: Registro de Backup
 # ==============================================================================
 class RegistroBackup(db.Model):
+    """LEGADO: o histórico de backups mora no serviço privado mentoria-backup (importado de lá por 'flask importar').
+    A tabela fica até a remoção aprovada (passo M8); nada na plataforma escreve nela."""
     id = db.Column(db.Integer, primary_key=True)
     tipo = db.Column(db.String(50)) # 'Agendado' ou 'Imediato'
     status = db.Column(db.String(50)) # 'Pendente', 'Sucesso' ou 'Falha'
@@ -1093,7 +1090,7 @@ class MaterialApoio(db.Model):
 # MANUTENÇÃO (DB): agendamentos de backup e trilha de auditoria das alterações
 # ==============================================================================
 class AgendamentoBackup(db.Model):
-    """Backup automático. Roda pelo tarefas_agendadas.py (de hora em hora) e também quando o app está em uso."""
+    """LEGADO (passo M8): os agendamentos de backup moram no serviço privado mentoria-backup. Nada na plataforma escreve aqui."""
     __tablename__ = 'agendamento_backup'
     id = db.Column(db.Integer, primary_key=True)
     frequencia = db.Column(db.String(20), nullable=False, default='Diário')  # Diário / Semanal / Mensal
@@ -1111,7 +1108,7 @@ class AgendamentoBackup(db.Model):
 
 
 class AlteracaoAgendamentoBackup(db.Model):
-    """Quem criou, editou, pausou, retomou, executou ou excluiu cada agendamento (fica mesmo após a exclusão)."""
+    """LEGADO (passo M8): auditoria dos agendamentos, importada pelo serviço privado mentoria-backup."""
     __tablename__ = 'alteracao_agendamento_backup'
     id = db.Column(db.Integer, primary_key=True)
     agendamento_id = db.Column(db.Integer, nullable=False)  # sem FK: o registro sobrevive à exclusão do agendamento
@@ -1525,6 +1522,51 @@ class UsoIA(db.Model):
 
 
 # ==============================================================================
+# REQUISIÇÃO DE MUDANÇA (RDM / CR / SC): pedido → aprovação do comitê → aplicação (parâmetros e commits do Orquestrador)
+# ==============================================================================
+class RequisicaoMudanca(db.Model):
+    """Uma mudança pedida na plataforma. Só é aplicada depois de aprovada por um membro do grupo de aprovação
+    (Credenciais › Variável apelido B2B-Comite-Aprovacao) que não seja quem pediu. O número aparece como RDM (pt),
+    CR (en) ou SC (es) + o código (ex.: RDM-2026-0001)."""
+    __tablename__ = 'requisicao_mudanca'
+    id = db.Column(db.Integer, primary_key=True)
+    codigo = db.Column(db.String(20), nullable=False, unique=True)     # 2026-0001 (o prefixo vem do idioma)
+    tipo = db.Column(db.String(20), nullable=False, default='outro')   # parametros / codigo / outro
+    titulo = db.Column(db.String(200), nullable=False)
+    descricao = db.Column(TextoLongo, nullable=True)
+    justificativa = db.Column(TextoLongo, nullable=True)
+    risco = db.Column(db.String(10), nullable=False, default='Baixo')
+    plano_rollback = db.Column(TextoLongo, nullable=True)
+    status = db.Column(db.String(30), nullable=False, default='Aguardando aprovação', index=True)
+    conteudo = db.Column(TextoLongo, nullable=True)                    # JSON: o que será aplicado (ex.: valores das regras)
+    grupo_aprovacao = db.Column(db.String(100), nullable=True)          # apelido do grupo no momento do pedido
+    solicitante_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=False)
+    data_solicitacao = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    data_agendada = db.Column(db.DateTime, nullable=True)
+    aprovador_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=True)
+    data_decisao = db.Column(db.DateTime, nullable=True)
+    motivo_decisao = db.Column(db.String(500), nullable=True)
+    aplicado_por_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=True)
+    data_aplicacao = db.Column(db.DateTime, nullable=True)
+    resultado = db.Column(TextoLongo, nullable=True)                    # o que foi aplicado (regras, commit e correções)
+
+    solicitante = db.relationship('Usuario', foreign_keys=[solicitante_id])
+    aprovador = db.relationship('Usuario', foreign_keys=[aprovador_id])
+    aplicado_por = db.relationship('Usuario', foreign_keys=[aplicado_por_id])
+
+
+class MembroComiteMudanca(db.Model):
+    """Quem faz parte do grupo de aprovação das requisições de mudança (escolhido em Credenciais)."""
+    __tablename__ = 'membro_comite_mudanca'
+    id = db.Column(db.Integer, primary_key=True)
+    usuario_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=False, unique=True)
+    incluido_por_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=True)
+    incluido_em = db.Column(db.DateTime, default=datetime.now)
+
+    usuario = db.relationship('Usuario', foreign_keys=[usuario_id])
+
+
+# ==============================================================================
 # IDENTIDADE DA INSTITUIÇÃO (uma linha só): nome, apelido dos botões, plataforma, logo e assinatura
 # ==============================================================================
 class IdentidadeInstituicao(db.Model):
@@ -1543,3 +1585,28 @@ class IdentidadeInstituicao(db.Model):
     atualizado_por_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=True)
 
     atualizado_por = db.relationship('Usuario')
+
+
+class ConfiguracaoSistema(db.Model):
+    """Valores internos da plataforma (JSON por chave), ex.: o código de primeiro acesso (só o hash) e a última
+    conferência do catálogo de IA. Não é tela: quem muda são as próprias rotinas."""
+    __tablename__ = 'configuracao_sistema'
+    id = db.Column(db.Integer, primary_key=True)
+    chave = db.Column(db.String(60), unique=True, nullable=False)
+    valor = db.Column(TextoLongo, nullable=False, default='{}')
+    atualizado_em = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class LogCatalogoIA(db.Model):
+    """Log do Agente de Preços e Modelos de IA: cada conferência diária, preço atualizado, modelo novo ou fora do ar."""
+    __tablename__ = 'log_catalogo_ia'
+    id = db.Column(db.Integer, primary_key=True)
+    data = db.Column(db.DateTime, default=datetime.now, nullable=False, index=True)
+    tipo = db.Column(db.String(30), nullable=False)          # conferencia, preco, preco_revisar, modelo_novo, modelo_ausente, erro
+    provedor = db.Column(db.String(20), nullable=True)
+    modelo = db.Column(db.String(80), nullable=True)
+    antes = db.Column(db.String(120), nullable=True)
+    depois = db.Column(db.String(120), nullable=True)
+    aplicado = db.Column(db.Boolean, default=False, nullable=False)
+    detalhe = db.Column(TextoLongo, nullable=True)
+    fonte = db.Column(db.String(255), nullable=True)

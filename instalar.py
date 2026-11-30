@@ -119,7 +119,7 @@ def ler_env(caminho):
         from dotenv import dotenv_values
         return {k: v for k, v in dotenv_values(caminho).items() if v is not None} if os.path.exists(caminho) else {}
     except ImportError:
-        raise SystemExit('Falta o python-dotenv: rode antes  pip install -r requirements.txt')
+        raise SystemExit('Falta o python-dotenv: rode antes  pip install -r requirements.txt') from None
 
 
 def gravar_env(caminho, valores, anteriores):
@@ -259,7 +259,7 @@ def main():
         try:
             os.makedirs(pasta_arquivo, exist_ok=True)
         except OSError:
-            raise SystemExit(f"Sem permissão para criar {pasta_arquivo}: sudo mkdir -p {pasta_arquivo} && sudo chown {getpass.getuser()} {pasta_arquivo}")
+            raise SystemExit(f"Sem permissão para criar {pasta_arquivo}: sudo mkdir -p {pasta_arquivo} && sudo chown {getpass.getuser()} {pasta_arquivo}") from None
     else:
         if tipo == 'conteiner':
             print('\nNum contêiner o banco precisa ser gerenciado pela nuvem (RDS, Cloud SQL ou Azure Database).')
@@ -324,7 +324,7 @@ def main():
 
     # 6. Driver, conexão, cópia e estrutura
     if not instalar_driver(banco, p):
-        return _fim(hosp, False, f"Instale o driver do banco e rode o instalador de novo.")
+        return _fim(hosp, False, "Instale o driver do banco e rode o instalador de novo.")
     ok, erro = testar_conexao(url)
     if not ok:
         return _fim(hosp, False, f"Não conectou ao banco: {erro}\nCrie o banco (passo acima) e rode o instalador de novo.")
@@ -343,18 +343,9 @@ def main():
     os.environ.pop('PULAR_ATUALIZACAO_BANCO', None)
     print('\nCriando ou atualizando a estrutura do banco...')
     from app import app                          # noqa: E402  (atualizar_estrutura_banco roda na importação)
-    import backup_servico
     with app.app_context():
-        criados = backup_servico.criar_agendamentos_padrao()
-        pastas = []
-        for _, _, pasta, _ in ambiente.AGENDAMENTOS_PADRAO + [('', '', 'manuais', 0)]:
-            try:
-                pastas.append(backup_servico.pasta_de(pasta))
-            except OSError as e:
-                print(f"  ! Sem permissão para criar {e.filename}: sudo mkdir -p {e.filename} && sudo chown {getpass.getuser()} {e.filename}")
-        print(f"Backups agendados padrão: {'criados (Diário 7, Semanal 4, Mensal 12)' if criados else 'já existiam, mantidos'}.")
-        if pastas:
-            print('Pastas de backup: ' + ', '.join(pastas))
+        print('Backups: ficam no serviço privado mentoria-backup, num servidor separado (agendamentos padrão: '
+              'flask --app servico agendamentos-padrao, lá). Aqui, defina BACKUP_SERVICO_URL e BACKUP_SERVICO_TOKEN.')
         criar_primeiro_administrador(p)
         situacao = ambiente.recursos()
     print('\nSituação dos recursos neste servidor:')
