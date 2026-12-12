@@ -10,6 +10,8 @@ mentoria.db
 Log_auditoria_backup/
 relatorio_backups.log
 
+prototipo_ux/
+
 # Arquivos Sensíveis e Anexos
 client_secret.json
 uploads/
