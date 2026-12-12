@@ -13,6 +13,10 @@ Uso (a tela chama em segundo plano): python agentes_orquestrador/executor.py --i
    comparando com a execução anterior.
 5. Só com todas as equipes aprovando, o commit fica disponível para o administrador confirmar (commit + push) — ou
    ele clica em rollback e a cópia é descartada: a versão em uso continua a mesma de antes.
+   Com o token do GitHub cadastrado (Provedores de IA › Credenciais › GitHub), o commit sai pela API do GitHub
+   (github_integracao.py): por padrão numa branch nova com Pull Request para a branch configurada. Assim não precisa
+   de .git no servidor (contêiner da EC2): a cópia do código vira uma cópia da pasta. Cada publicação fica na
+   auditoria (CommitOrquestrador).
 6. Pela requisição de mudança (--rdm): a CR de código aprovada dispara a execução na data agendada e a decisão do
    administrador já foi dada pelo grupo de aprovação. Todas as equipes aprovando, o commit sai sozinho (com o número
    da CR); qualquer reprovação ou erro faz o rollback sozinho. O resultado fica no estado para a CR ser atualizada.
@@ -120,18 +124,55 @@ class Execucao:
 
 # ------------------------------------------------------------------------------ git
 def git(*args, cwd=RAIZ, tempo=120):
-    r = subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, timeout=tempo, encoding='utf-8', errors='replace')
+    try:
+        r = subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, timeout=tempo, encoding='utf-8', errors='replace')
+    except (FileNotFoundError, NotADirectoryError):
+        return 127, '', 'git não encontrado'
     return r.returncode, (r.stdout or '').strip(), (r.stderr or '').strip()
+
+
+def _github():
+    if RAIZ not in sys.path:
+        sys.path.insert(0, RAIZ)
+    import github_integracao
+    return github_integracao
+
+
+def tem_repositorio_git():
+    codigo, saida, _ = git('rev-parse', '--is-inside-work-tree')
+    return codigo == 0 and saida == 'true' and os.access(os.path.join(RAIZ, '.git'), os.W_OK)
+
+
+# Cópia por pasta (sem Git): o que nunca vai para a cópia
+IGNORAR_NA_COPIA = shutil.ignore_patterns('.git', '.venv*', '__pycache__', 'instance', 'uploads', 'Agent Reports', 'Backup_repository',
+                                          'Log_auditoria_backup', 'node_modules', '.pytest_cache', '.ruff_cache', '*.db', '*.pyc')
+
+
+def _copiar_pasta(destino):
+    _apagar_pasta(destino)
+    shutil.copytree(RAIZ, destino, ignore=IGNORAR_NA_COPIA)
 
 
 def criar_copia(execucao):
     """Worktree num ramo novo a partir do commit atual + .env, credenciais e uma cópia consistente do banco."""
     d = execucao.dados
-    _, base, _ = git('rev-parse', 'HEAD')
-    d['base'] = base
     d['ramo'] = f"orquestrador/{d['id']}"
     d['copia'] = os.path.join(PASTA_COPIAS, d['id'])
     os.makedirs(os.path.dirname(d['copia']), exist_ok=True)
+    if not tem_repositorio_git():
+        if not _github().configurado():
+            raise RuntimeError('Sem repositório Git e sem token do GitHub: não há como publicar as correções.')
+        d['modo_copia'], d['base'] = 'pasta', None
+        _copiar_pasta(d['copia'])
+        for nome in ('.env', 'client_secret.json'):
+            if os.path.exists(os.path.join(RAIZ, nome)):
+                shutil.copy2(os.path.join(RAIZ, nome), os.path.join(d['copia'], nome))
+        copiar_banco(d['copia'])
+        execucao.log('Cópia do código criada (pasta, sem Git: o commit sai pela API do GitHub) com cópia do banco.')
+        return
+    d['modo_copia'] = 'git'
+    _, base, _ = git('rev-parse', 'HEAD')
+    d['base'] = base
     codigo, _, erro = git('worktree', 'add', '-b', d['ramo'], d['copia'], 'HEAD')
     if codigo != 0:
         raise RuntimeError(f'Não foi possível criar a cópia do código: {erro}')
@@ -149,8 +190,11 @@ def descartar_copia(dados):
     """Rollback antes do commit: remove a cópia, a cópia da contraprova e o ramo. O código em uso nunca foi tocado."""
     for pasta in (dados.get('copia'), f"{dados['copia']}_base" if dados.get('copia') else None):
         if pasta and os.path.exists(pasta):
-            git('worktree', 'remove', '--force', pasta)
+            if dados.get('modo_copia') != 'pasta':
+                git('worktree', 'remove', '--force', pasta)
             _apagar_pasta(pasta)
+    if dados.get('modo_copia') == 'pasta':
+        return
     git('worktree', 'prune')
     if dados.get('ramo'):
         git('branch', '-D', dados['ramo'])
@@ -558,9 +602,12 @@ def criar_copia_base(execucao):
     """Cópia do código EM USO (commit base, sem as correções) com outra cópia do banco — para a contraprova."""
     d = execucao.dados
     raiz = os.path.join(PASTA_COPIAS, f"{d['id']}_base")
-    codigo, _, erro = git('worktree', 'add', '--detach', raiz, d['base'])
-    if codigo != 0:
-        raise RuntimeError(f'Não foi possível montar a contraprova: {erro}')
+    if d.get('modo_copia') == 'pasta':
+        _copiar_pasta(raiz)   # o código em uso nunca é alterado: a pasta dele é a versão sem as correções
+    else:
+        codigo, _, erro = git('worktree', 'add', '--detach', raiz, d['base'])
+        if codigo != 0:
+            raise RuntimeError(f'Não foi possível montar a contraprova: {erro}')
     for nome in ('.env', 'client_secret.json'):
         if os.path.exists(os.path.join(RAIZ, nome)):
             shutil.copy2(os.path.join(RAIZ, nome), os.path.join(raiz, nome))
@@ -569,7 +616,34 @@ def criar_copia_base(execucao):
 
 
 # ------------------------------------------------------------------------------ fluxo principal
-def diff_da_copia(copia):
+def _arquivos_aplicados(dados):
+    return sorted({a for i in dados['correcoes'] if i['status'] == 'aplicada' for a in i.get('arquivos_alterados', [])})
+
+
+def _ler_bytes(caminho):
+    if not os.path.exists(caminho):
+        return None
+    with open(caminho, 'rb') as f:
+        return f.read()
+
+
+def diff_por_pasta(copia, arquivos):
+    """Diff da cópia por pasta (sem Git): compara cada arquivo corrigido com o do código em uso."""
+    partes, estatistica = [], []
+    for rel in arquivos:
+        antes = (_ler_bytes(os.path.join(RAIZ, rel)) or b'').decode('utf-8', 'replace').splitlines(keepends=True)
+        depois = (_ler_bytes(os.path.join(copia, rel)) or b'').decode('utf-8', 'replace').splitlines(keepends=True)
+        linhas = list(difflib.unified_diff(antes, depois, f'a/{rel}', f'b/{rel}'))
+        partes.extend(linhas)
+        mais = sum(1 for linha in linhas if linha.startswith('+') and not linha.startswith('+++'))
+        menos = sum(1 for linha in linhas if linha.startswith('-') and not linha.startswith('---'))
+        estatistica.append(f' {rel} | {mais + menos} ' + '+' * min(mais, 40) + '-' * min(menos, 40))
+    return ''.join(partes), '\n'.join(estatistica + [f' {len(arquivos)} arquivo(s) alterado(s)'])
+
+
+def diff_da_copia(copia, dados=None):
+    if dados and dados.get('modo_copia') == 'pasta':
+        return diff_por_pasta(copia, _arquivos_aplicados(dados))
     git('add', '--intent-to-add', '--all', '--', '.', cwd=copia)
     _, diff, _ = git('diff', '--', '.', cwd=copia, tempo=60)
     _, estatistica, _ = git('diff', '--stat', '--', '.', cwd=copia, tempo=60)
@@ -621,7 +695,7 @@ def executar(ids, provedor, usuario, equipes, rdm=None):
             dados['status'] = 'sem_alteracoes'
             execucao.log('Nenhuma correção de código foi aplicada; a cópia foi descartada.')
             return
-        dados['diff'], dados['diff_resumo'] = diff_da_copia(dados['copia'])
+        dados['diff'], dados['diff_resumo'] = diff_da_copia(dados['copia'], dados)
         for chave in list(dados['equipes']):
             if chave not in equipes:
                 dados['equipes'][chave].update(status='fora', resumo='Não selecionada para esta validação.')
@@ -661,7 +735,11 @@ def confirmar(usuario, rdm=None):
     dados = ler_estado()
     if not dados or dados.get('status') != 'aguardando_confirmacao':
         return False, 'Não há correção aprovada esperando confirmação.'
-    arquivos = sorted({a for i in dados['correcoes'] if i['status'] == 'aplicada' for a in i.get('arquivos_alterados', [])})
+    arquivos = _arquivos_aplicados(dados)
+    if _github().configurado():
+        return confirmar_pelo_github(dados, usuario, rdm, arquivos)
+    if dados.get('modo_copia') == 'pasta':
+        return False, 'O token do GitHub foi removido depois da cópia: cadastre-o de novo para publicar (ou faça o rollback).'
     _, atual, _ = git('rev-parse', 'HEAD')
     if atual != dados['base']:
         return False, 'O código em uso mudou depois da cópia (houve outro commit). Faça o rollback e rode as correções de novo.'
@@ -703,6 +781,68 @@ def confirmar(usuario, rdm=None):
                     'data_aprovacao': rdm.get('data_aprovacao', '')})
     _gravar_json(ARQUIVO_HISTORICO, hist[:100])
     return True, f'Commit {sha[:8]} criado. {push} {recarga}'
+
+
+def _mensagem_do_commit(dados, usuario, rdm, linhas):
+    titulo = (f"{rdm['numero']} · " if rdm.get('numero') else '') + f"Orquestrador: {len(linhas)} correção(ões) aprovada(s) pelas equipes de agentes"
+    corpo = ('\n'.join(linhas) +
+             (f"\n\nRequisição de mudança: {rdm['numero']} · {rdm.get('titulo', '')} · aprovada por {rdm.get('aprovador') or '—'}"
+              if rdm.get('numero') else '') +
+             f"\n\nIA: {dados['provedor']} · Aprovado pelas equipes: " +
+             ', '.join(e['nome'] for e in dados['equipes'].values() if e['status'] == 'aprovado') +
+             f"\nConfirmado por: {usuario} em {datetime.now():%d/%m/%Y %H:%M}\nAgente: Orquestrador executor ({dados['id']})")
+    return titulo, corpo
+
+
+def _original(dados, rel):
+    """Conteúdo do arquivo na versão que o Orquestrador corrigiu: o commit base (cópia por Git) ou o código em uso (pasta)."""
+    if dados.get('modo_copia') == 'git' and dados.get('base'):
+        try:
+            r = subprocess.run(['git', 'show', f"{dados['base']}:{rel.replace(os.sep, '/')}"], cwd=RAIZ, capture_output=True, timeout=60)
+        except (FileNotFoundError, NotADirectoryError):
+            r = None
+        if r is not None:
+            return r.stdout if r.returncode == 0 else None
+    return _ler_bytes(os.path.join(RAIZ, rel))
+
+
+def confirmar_pelo_github(dados, usuario, rdm, arquivos):
+    """Publica as correções aprovadas pela API do GitHub: Pull Request (padrão) ou commit direto. O código em uso não
+    muda aqui: ele passa a ter as correções quando o PR for aceito e o deploy rodar. Devolve (ok, mensagem)."""
+    gh = _github()
+    config = gh.configuracao()
+    linhas = [f"- [{i['equipe_nome']}] {i['titulo']}" for i in dados['correcoes'] if i['status'] == 'aplicada']
+    titulo, corpo = _mensagem_do_commit(dados, usuario, rdm, linhas)
+    mensagem = f"{titulo}\n\n{corpo}"
+    novos = {rel.replace(os.sep, '/'): _ler_bytes(os.path.join(dados['copia'], rel)) or b'' for rel in arquivos}
+    originais = {rel.replace(os.sep, '/'): _original(dados, rel) for rel in arquivos}
+    try:
+        resultado = gh.publicar(config, novos, originais, mensagem, ramo_novo=dados['ramo'], titulo_pr=titulo,
+                                corpo_pr=corpo + '\n\n_Pull Request aberto pelo Agente Orquestrador da plataforma de mentoria._')
+    except gh.ErroGitHub as erro:
+        gh.registrar_auditoria(usuario, config, novos, 'falhou', mensagem, erro=str(erro), rdm=rdm.get('numero'))
+        print(f"{datetime.now():%H:%M:%S}  GitHub: publicação não feita ({erro.tipo}): {erro}", flush=True)
+        return False, f'Publicação no GitHub não feita: {erro}'
+    status = 'pr_aberto' if resultado['pr_url'] else 'publicado'
+    gh.registrar_auditoria(usuario, config, novos, status, mensagem, resultado=resultado, rdm=rdm.get('numero'))
+    descartar_copia(dados)
+    if resultado['pr_url']:
+        texto = (f"Pull Request #{resultado['pr_numero']} aberto em {config['repositorio']} ({resultado['ramo']} → {config['branch']}): "
+                 f"{resultado['pr_url']}. O site usa as correções quando o PR for aceito e o deploy rodar.")
+    else:
+        texto = f"Commit {resultado['sha'][:8]} publicado em {config['repositorio']} ({config['branch']}): {resultado['url']}."
+    dados.update(status='confirmado', commit=resultado['sha'], confirmado_por=usuario, confirmado_em=datetime.now().isoformat(timespec='seconds'),
+                 resultado_push=texto, recarga='', diff=None, github=resultado)
+    _gravar_json(ARQUIVO_ESTADO, dados)
+    hist = historico()
+    hist.insert(0, {'id': dados['id'], 'commit': resultado['sha'], 'ramo': resultado['ramo'], 'data': dados['confirmado_em'], 'usuario': usuario,
+                    'correcoes': linhas, 'push': True, 'desfeito': False, 'github': True, 'url': resultado['url'],
+                    'pr_url': resultado['pr_url'], 'pr_numero': resultado['pr_numero'],
+                    'rdm': rdm.get('numero', ''), 'rdm_titulo': rdm.get('titulo', ''), 'aprovador': rdm.get('aprovador', ''),
+                    'data_solicitacao': rdm.get('data_solicitacao', ''), 'data_agendada': rdm.get('data_agendada', ''),
+                    'data_aprovacao': rdm.get('data_aprovacao', '')})
+    _gravar_json(ARQUIVO_HISTORICO, hist[:100])
+    return True, texto
 
 
 def finalizar_pela_rdm(rdm):
@@ -753,6 +893,18 @@ def desfazer_commit(commit, usuario):
     registro = next((h for h in hist if h['commit'] == commit and not h.get('desfeito')), None)
     if not registro:
         return False, 'Commit do orquestrador não encontrado no histórico.'
+    if registro.get('github'):
+        gh = _github()
+        if not registro.get('pr_numero'):
+            return False, f"Commit direto no GitHub: para desfazer, use o Revert do GitHub ({registro.get('url')})."
+        ok, mensagem = gh.fechar_pr(gh.configuracao(), registro['pr_numero'], registro['ramo'])
+        if ok:
+            registro.update(desfeito=True, desfeito_por=usuario, desfeito_em=datetime.now().isoformat(timespec='seconds'))
+            _gravar_json(ARQUIVO_HISTORICO, hist)
+            gh.registrar_auditoria(usuario, gh.configuracao(), [], 'pr_fechado', f"PR #{registro['pr_numero']} fechado",
+                                   resultado={'ramo': registro['ramo'], 'sha': commit, 'pr_url': registro.get('pr_url'),
+                                              'pr_numero': registro['pr_numero']})
+        return ok, mensagem
     _, pendentes, _ = git('status', '--porcelain', '--untracked-files=no')
     if pendentes:
         return False, 'Há alterações não commitadas no código em uso: commit ou descarte antes de desfazer.'

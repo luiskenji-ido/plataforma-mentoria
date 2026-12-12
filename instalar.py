@@ -40,7 +40,7 @@ import ambiente  # noqa: E402  (só biblioteca padrão; não carrega o app)
 
 PORTAS = {'mysql': 3306, 'postgresql': 5432, 'mssql': 1433}
 REQUISITOS = {'postgresql': 'requirements-postgresql.txt', 'mssql': 'requirements-sqlserver.txt'}
-PERFIL_DEPLOY = {'vm': 'ubuntu', 'conteiner': None, 'gerenciada': 'pythonanywhere', 'computador': None}
+PERFIL_DEPLOY = {'vm': 'ubuntu', 'conteiner': None, 'conteiner_vm': 'aws', 'gerenciada': 'pythonanywhere', 'computador': None}
 NOME_VALIDO = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,62}$')
 
 
@@ -286,6 +286,8 @@ def main():
     persistente = True
     if tipo == 'conteiner':
         persistente = p.sim('disco_persistente', 'Há volume montado em /app/uploads e /app/instance (EFS, Cloud Storage/Filestore, Azure Files)?', False)
+    elif tipo == 'conteiner_vm':
+        persistente = p.sim('disco_persistente', 'Os volumes do EBS estão montados em /app/instance, /app/uploads e /dados/backups (docker-compose.ec2.yml)?', True)
     padrao_backup = anterior.get('BACKUP_DIR') or ambiente.pasta_backups_padrao(hosp)
     pasta_backup = p.texto('pasta_backups', 'Pasta dos backups (vazio = instance/backups)', padrao_backup, validar=_caminho_absoluto)
     pasta_externa = p.texto('pasta_backups_externa', 'Pasta para a cópia dos backups FORA do servidor (disco de rede, volume, rclone; vazio = sem cópia)',
@@ -299,7 +301,7 @@ def main():
         'APP_BASE_URL': site,
         'BACKUP_DIR': os.path.expanduser(pasta_backup) if pasta_backup else None,
         'BACKUP_DIR_EXTERNO': os.path.expanduser(pasta_externa) if pasta_externa else None,
-        'DISCO_PERSISTENTE': '1' if (tipo == 'conteiner' and persistente) else None,
+        'DISCO_PERSISTENTE': '1' if (tipo in ambiente.TIPOS_CONTEINER and persistente) else None,
         'MENTORIA_PRODUCAO': None if tipo == 'computador' else '1',
         'ATRAS_DE_PROXY': '1' if tipo in ('vm', 'conteiner') else anterior.get('ATRAS_DE_PROXY'),
     }

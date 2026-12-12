@@ -46,6 +46,12 @@ def ambiente_limpo(monkeypatch):
         "MAIL_PASSWORD",
         "MAIL_USE_TLS",
         "MAIL_PORT",
+        "HOSPEDAGEM",
+        "DISCO_PERSISTENTE",
+        "BACKUP_DIR",
+        "BACKUP_DIR_EXTERNO",
+        "ARMAZENAMENTO",
+        "GUNICORN_PIDFILE",
     ):
         monkeypatch.delenv(nome, raising=False)
 

@@ -237,18 +237,48 @@
                 {% for h in historico %}
                 <tr>
                     <td class="text-nowrap fw-bold">{{ h.rdm or '—' }}{% if h.desfeito %} <span class="badge bg-secondary">{{ tt('desfeito') }}</span>{% endif %}</td>
-                    <td><code>{{ h.commit[:8] }}</code>{% if h.rdm_titulo %} · {{ h.rdm_titulo }}{% endif %}
+                    <td>{% if h.url %}<a href="{{ h.url }}" target="_blank" rel="noopener"><code>{{ h.commit[:8] }}</code></a>{% else %}<code>{{ h.commit[:8] }}</code>{% endif %}
+                        {% if h.pr_url %} · <a href="{{ h.pr_url }}" target="_blank" rel="noopener"><i class="bi bi-github"></i> PR #{{ h.pr_numero }}</a>{% endif %} {# ux: ok - número do Pull Request #}{% if h.rdm_titulo %} · {{ h.rdm_titulo }}{% endif %}
                         <div class="text-muted">{{ h.correcoes | join(' ') }}</div><div class="text-muted">{{ tt('Confirmado por') }} {{ h.usuario }}</div></td>
                     <td>{{ h.aprovador or '—' }}</td>
                     <td class="text-nowrap">{{ quando(h.data_solicitacao) }}</td>
                     <td class="text-nowrap">{{ quando(h.data_agendada) if h.data_agendada else (tt('ao aprovar') if h.rdm else '—') }}</td>
                     <td class="text-nowrap">{{ quando(h.data) }}</td>
                     <td class="text-end">{% if not h.desfeito %}
+                        {% if h.github and h.pr_numero %}
+                        <form method="POST" action="{{ url_for('desfazer_orquestrador') }}" class="m-0" onsubmit="return confirm({{ tt('Fechar este Pull Request e apagar a branch dele?') | tojson }})">
+                            <input type="hidden" name="commit" value="{{ h.commit }}"><button class="btn btn-sm btn-outline-danger" type="submit"><i class="bi bi-x-circle"></i> {{ tt('Fechar PR') }}</button></form>
+                        {% elif not h.github %}
                         <form method="POST" action="{{ url_for('desfazer_orquestrador') }}" class="m-0" onsubmit="return confirm({{ tt('Desfazer este commit (git revert + push) e voltar à versão anterior?') | tojson }})">
                             <input type="hidden" name="commit" value="{{ h.commit }}"><button class="btn btn-sm btn-outline-danger" type="submit"><i class="bi bi-arrow-counterclockwise"></i> {{ tt('Rollback') }}</button></form>
+                        {% endif %}
                         {% endif %}</td>
                 </tr>
                 {% else %}<tr><td colspan="7" class="text-center text-muted py-3">{{ tt('Nenhum commit feito pelo orquestrador ainda.') }}</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Auditoria das publicações no GitHub -->
+{% set rotulos_aud = {'pr_aberto': ('PR aberto', 'primary'), 'publicado': ('Commit publicado', 'success'), 'falhou': ('Falhou', 'danger'), 'pr_fechado': ('PR fechado', 'secondary')} %}
+<div class="card shadow-sm border-0 mb-4" id="cardAuditoriaGithub">
+    <div class="card-header bg-white fw-bold"><i class="bi bi-github"></i> {{ tt('Auditoria das publicações no GitHub') }}</div>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle small mb-0">
+            <thead><tr><th>{{ tt('Quando') }}</th><th>{{ tt('Situação') }}</th><th>{{ tt('Repositório e branch') }}</th><th>{{ tt('Commit') }}</th><th>{{ tt('Arquivos') }}</th><th>{{ tt('Quem') }}</th></tr></thead>
+            <tbody>
+                {% for a in auditoria_github %}{% set rt = rotulos_aud.get(a.status, (a.status, 'secondary')) %}
+                <tr>
+                    <td class="text-nowrap">{{ a.data.strftime('%d/%m/%Y %H:%M') }}</td>
+                    <td><span class="badge text-bg-{{ rt[1] }}">{{ tt(rt[0]) }}</span>{% if a.erro %}<div class="text-danger">{{ a.erro }}</div>{% endif %}</td>
+                    <td><code>{{ a.repositorio }}</code><div class="text-muted">{{ a.ramo or a.branch_base }}{% if a.modo == 'pr' and a.branch_base %} → {{ a.branch_base }}{% endif %}</div></td>
+                    <td>{% if a.url %}<a href="{{ a.url }}" target="_blank" rel="noopener"><code>{{ (a.sha or '')[:8] }}</code></a>{% elif a.sha %}<code>{{ a.sha[:8] }}</code>{% else %}—{% endif %}
+                        {% if a.pr_url %}<div><a href="{{ a.pr_url }}" target="_blank" rel="noopener">PR #{{ a.pr_numero }}</a></div>{% endif %}</td> {# ux: ok - número do Pull Request #}
+                    <td class="text-break">{{ (a.arquivos | fromjson_lista) | join(', ') }}</td>
+                    <td>{{ a.usuario }}{% if a.rdm %}<div class="text-muted">{{ a.rdm }}</div>{% endif %}</td>
+                </tr>
+                {% else %}<tr><td colspan="6" class="text-center text-muted py-3">{{ tt('Nenhuma publicação pelo GitHub ainda.') }}</td></tr>{% endfor %}
             </tbody>
         </table>
     </div>

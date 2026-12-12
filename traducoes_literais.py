@@ -1970,16 +1970,46 @@ LITERAIS.update({
     'Compatibilidade por tipo de hospedagem': ('Compatibility by hosting type', 'Compatibilidad por tipo de alojamiento'),
     'Máquina virtual': ('Virtual machine', 'Máquina virtual'), 'Contêiner': ('Container', 'Contenedor'),
     'Bancos suportados': ('Supported databases', 'Bases de datos admitidas'),
+    # Contêiner Docker numa EC2 (ambiente.py)
+    'Contêiner na EC2': ('Container on EC2', 'Contenedor en EC2'),
+    'AWS · contêiner Docker na EC2': ('AWS · Docker container on EC2', 'AWS · contenedor Docker en EC2'),
+    'volume no EBS (ou bucket S3)': ('EBS volume (or S3 bucket)', 'volumen en EBS (o bucket S3)'),
+    'worker com mysqldump; pasta no volume do EBS': ('worker with mysqldump; folder on the EBS volume', 'worker con mysqldump; carpeta en el volumen EBS'),
+    'serviço worker do docker compose': ('docker compose worker service', 'servicio worker de docker compose'),
+    'relatórios no volume do EBS': ('reports on the EBS volume', 'informes en el volumen EBS'),
+    'imagem com Chromium (AGENTES=1)': ('image with Chromium (AGENTES=1)', 'imagen con Chromium (AGENTES=1)'),
+    'código num clone Git montado do EBS': ('code in a Git clone mounted from EBS', 'código en un clon Git montado desde EBS'),
+    'Rode os agentes numa máquina virtual ou num contêiner na EC2 (no Docker Desktop: docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).': (
+        'Run the agents on a virtual machine or in a container on EC2 (on Docker Desktop: docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).',
+        'Ejecute los agentes en una máquina virtual o en un contenedor en EC2 (en Docker Desktop: docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d).'),
+    'Rodam, mas os relatórios e o estado somem quando o contêiner é recriado.': (
+        'They run, but reports and state are lost when the container is recreated.',
+        'Se ejecutan, pero los informes y el estado se pierden al recrear el contenedor.'),
+    'Monte volumes em /app/instance e /app/Agent Reports e defina DISCO_PERSISTENTE=1 (docker-compose.ec2.yml).': (
+        'Mount volumes at /app/instance and /app/Agent Reports and set DISCO_PERSISTENTE=1 (docker-compose.ec2.yml).',
+        'Monte volúmenes en /app/instance y /app/Agent Reports y defina DISCO_PERSISTENTE=1 (docker-compose.ec2.yml).'),
+    'Gere a imagem com o navegador: --build-arg AGENTES=1 (o docker-compose.ec2.yml já faz isso).': (
+        'Build the image with the browser: --build-arg AGENTES=1 (docker-compose.ec2.yml already does it).',
+        'Genere la imagen con el navegador: --build-arg AGENTES=1 (docker-compose.ec2.yml ya lo hace).'),
+    'Monte um clone Git do código em /app (docker-compose.orquestrador.yml, com o dono uid 10001).': (
+        'Mount a Git clone of the code at /app (docker-compose.orquestrador.yml, owned by uid 10001).',
+        'Monte un clon Git del código en /app (docker-compose.orquestrador.yml, con dueño uid 10001).'),
+    'Suba o serviço worker do docker compose (python tarefas_agendadas.py --continuo).': (
+        'Start the docker compose worker service (python tarefas_agendadas.py --continuo).',
+        'Inicie el servicio worker de docker compose (python tarefas_agendadas.py --continuo).'),
+    'O contêiner encerra processos em segundo plano: rode os agentes numa máquina virtual ou num contêiner na EC2.': (
+        'The container stops background processes: run the agents on a virtual machine or in a container on EC2.',
+        'El contenedor detiene los procesos en segundo plano: ejecute los agentes en una máquina virtual o en un contenedor en EC2.'),
     'Agendamentos padrão criados: Diário, Semanal e Mensal.': ('Default schedules created: Daily, Weekly and Monthly.', 'Programaciones predeterminadas creadas: Diaria, Semanal y Mensual.'),
     'Já existem agendamentos de backup: nada foi alterado.': ('Backup schedules already exist: nothing was changed.', 'Ya existen programaciones de copia: no se cambió nada.'),
     'Detalhes em Administração › Sistema › Ambiente e compatibilidade.': (
         'Details in Administration › System › Environment and compatibility.', 'Detalles en Administración › Sistema › Entorno y compatibilidad.'),
     # Hospedagens e bancos
     'Servidor próprio (Linux)': ('Own server (Linux)', 'Servidor propio (Linux)'),
-    'AWS · máquina virtual (EC2 / Lightsail)': ('AWS · virtual machine (EC2 / Lightsail)', 'AWS · máquina virtual (EC2 / Lightsail)'),
+    'AWS · máquina virtual (EC2 / Lightsail / Elastic Beanstalk)': ('AWS · virtual machine (EC2 / Lightsail / Elastic Beanstalk)', 'AWS · máquina virtual (EC2 / Lightsail / Elastic Beanstalk)'),
     'GCP · máquina virtual (Compute Engine)': ('GCP · virtual machine (Compute Engine)', 'GCP · máquina virtual (Compute Engine)'),
     'Azure · máquina virtual': ('Azure · virtual machine', 'Azure · máquina virtual'),
-    'AWS · contêiner (App Runner / ECS)': ('AWS · container (App Runner / ECS)', 'AWS · contenedor (App Runner / ECS)'),
+    'AWS · contêiner (App Runner / ECS / Lambda)': ('AWS · container (App Runner / ECS / Lambda)', 'AWS · contenedor (App Runner / ECS / Lambda)'),
     'GCP · contêiner (Cloud Run)': ('GCP · container (Cloud Run)', 'GCP · contenedor (Cloud Run)'),
     'Azure · contêiner (App Service / Container Apps)': ('Azure · container (App Service / Container Apps)', 'Azure · contenedor (App Service / Container Apps)'),
     'Computador de desenvolvimento': ('Development computer', 'Computadora de desarrollo'),
@@ -2825,6 +2855,78 @@ LITERAIS.update({
     'A confirmação não é igual à senha.': ("The confirmation doesn't match the password.", 'La confirmación no es igual a la contraseña.'),
     'Verificação em duas etapas (MFA) obrigatória': ('Mandatory two-step verification (MFA)', 'Verificación en dos pasos (MFA) obligatoria'),
     'Pedir o código do MFA também no login pelo Google': ('Also ask for the MFA code on Google sign-in', 'Pedir el código del MFA también al entrar con Google'),
+})
+
+# GitHub: token de desenvolvedor, teste de conexão e commits do Agente Orquestrador por Pull Request
+LITERAIS.update({
+    'GitHub (commits automáticos do Agente Orquestrador)': ('GitHub (automatic commits by the Orchestrator Agent)', 'GitHub (commits automáticos del Agente Orquestador)'),
+    'O Orquestrador publica as correções aprovadas pela API do GitHub, sem precisar de Git no servidor. Use um token com escopo "repo" (clássico) ou com "Contents: write" e "Pull requests: write" (permissões detalhadas), só para este repositório.': (
+        'The Orchestrator publishes approved fixes through the GitHub API, with no Git needed on the server. Use a token with the "repo" scope (classic) or with "Contents: write" and "Pull requests: write" (fine-grained), only for this repository.',
+        'El Orquestador publica las correcciones aprobadas por la API de GitHub, sin necesitar Git en el servidor. Usa un token con el alcance "repo" (clásico) o con "Contents: write" y "Pull requests: write" (permisos detallados), solo para este repositorio.'),
+    'Último teste': ('Last test', 'Última prueba'),
+    'conta': ('account', 'cuenta'),
+    'vence em': ('expires on', 'vence el'),
+    'Token salvo ainda não testado: clique em Testar conexão.': ('Saved token not tested yet: click Test connection.', 'Token guardado aún no probado: haz clic en Probar conexión.'),
+    'Token de desenvolvedor do GitHub (PAT)': ('GitHub developer token (PAT)', 'Token de desarrollador de GitHub (PAT)'),
+    'deixe em branco para manter': ('leave blank to keep', 'deja en blanco para mantener'),
+    'Mostrar ou ocultar o token': ('Show or hide the token', 'Mostrar u ocultar el token'),
+    'Salvo': ('Saved', 'Guardado'),
+    'Repositório (owner/repo)': ('Repository (owner/repo)', 'Repositorio (owner/repo)'),
+    'Branch padrão': ('Default branch', 'Rama predeterminada'),
+    'Como o Orquestrador publica': ('How the Orchestrator publishes', 'Cómo publica el Orquestador'),
+    'Testar conexão': ('Test connection', 'Probar conexión'),
+    'Remover o token do GitHub? O Orquestrador deixa de publicar pela API.': (
+        'Remove the GitHub token? The Orchestrator stops publishing through the API.', '¿Quitar el token de GitHub? El Orquestador deja de publicar por la API.'),
+    'Remover token': ('Remove token', 'Quitar token'),
+    'Salvar / atualizar': ('Save / update', 'Guardar / actualizar'),
+    'Testando a conexão com o GitHub…': ('Testing the connection to GitHub…', 'Probando la conexión con GitHub…'),
+    'Configurada': ('Configured', 'Configurada'),
+    'Inválida': ('Invalid', 'Inválida'),
+    'Não configurada': ('Not configured', 'No configurada'),
+    'Não foi possível testar agora. Tente de novo.': ("Couldn't test right now. Try again.", 'No fue posible probar ahora. Inténtalo de nuevo.'),
+    'Fechar este Pull Request e apagar a branch dele?': ('Close this Pull Request and delete its branch?', '¿Cerrar este Pull Request y borrar su rama?'),
+    'Fechar PR': ('Close PR', 'Cerrar PR'),
+    'Auditoria das publicações no GitHub': ('GitHub publishing audit', 'Auditoría de las publicaciones en GitHub'),
+    'Repositório e branch': ('Repository and branch', 'Repositorio y rama'),
+    'Commit': ('Commit', 'Commit'),
+    'Quem': ('Who', 'Quién'),
+    'Nenhuma publicação pelo GitHub ainda.': ('No GitHub publishing yet.', 'Aún no hay publicaciones por GitHub.'),
+    'Token do GitHub removido. O Orquestrador volta a usar o push do Git local (se houver).': (
+        'GitHub token removed. The Orchestrator goes back to the local Git push (if any).', 'Token de GitHub quitado. El Orquestador vuelve al push del Git local (si existe).'),
+    'Configuração do GitHub salva. Clique em Testar conexão para conferir o token e a permissão de escrita.': (
+        'GitHub settings saved. Click Test connection to check the token and write permission.',
+        'Configuración de GitHub guardada. Haz clic en Probar conexión para verificar el token y el permiso de escritura.'),
+    'Pull Request para a branch (revisão antes de entrar)': ('Pull Request to the branch (review before merging)', 'Pull Request a la rama (revisión antes de entrar)'),
+    'Commit direto na branch': ('Direct commit to the branch', 'Commit directo en la rama'),
+    'Repositório do código (owner/repo)': ('Code repository (owner/repo)', 'Repositorio del código (owner/repo)'),
+    'Branch padrão dos commits': ('Default branch for commits', 'Rama predeterminada de los commits'),
+    'Token de desenvolvedor do GitHub': ('GitHub developer token', 'Token de desarrollador de GitHub'),
+    'PR aberto': ('PR open', 'PR abierto'),
+    'Commit publicado': ('Commit published', 'Commit publicado'),
+    'Falhou': ('Failed', 'Falló'),
+    'PR fechado': ('PR closed', 'PR cerrado'),
+    'Informe o token do GitHub.': ('Enter the GitHub token.', 'Indica el token de GitHub.'),
+    'Token do GitHub inválido ou expirado. Gere um novo token e cadastre de novo.': (
+        'Invalid or expired GitHub token. Create a new token and register it again.', 'Token de GitHub inválido o vencido. Genera un token nuevo y regístralo de nuevo.'),
+    'Limite de chamadas da API do GitHub atingido. Tente de novo mais tarde.': ('GitHub API rate limit reached. Try again later.',
+                                                                              'Se alcanzó el límite de llamadas de la API de GitHub. Inténtalo más tarde.'),
+    'Repositório ou branch não encontrado, ou o token não tem acesso a ele. Confira o owner/repo e a branch.': (
+        "Repository or branch not found, or the token can't access it. Check owner/repo and the branch.",
+        'Repositorio o rama no encontrados, o el token no tiene acceso. Revisa el owner/repo y la rama.'),
+    'Repositório inválido: use o formato owner/repo (ex.: minha-conta/plataforma-mentoria).': (
+        'Invalid repository: use the owner/repo format (e.g. my-account/plataforma-mentoria).', 'Repositorio inválido: usa el formato owner/repo (ej.: mi-cuenta/plataforma-mentoria).'),
+    'Repositório inválido: use o formato owner/repo.': ('Invalid repository: use the owner/repo format.', 'Repositorio inválido: usa el formato owner/repo.'),
+    'Nome de branch inválido.': ('Invalid branch name.', 'Nombre de rama inválido.'),
+    'O token do GitHub parece incompleto: confira e cole de novo (sem espaços).': (
+        'The GitHub token looks incomplete: check it and paste again (no spaces).', 'El token de GitHub parece incompleto: revísalo y pégalo de nuevo (sin espacios).'),
+    'O token clássico precisa do escopo "repo" para fazer commit e abrir Pull Request.': (
+        'The classic token needs the "repo" scope to commit and open Pull Requests.', 'El token clásico necesita el alcance "repo" para hacer commit y abrir Pull Request.'),
+    'A conta do token não tem permissão de escrita (push) neste repositório.': (
+        "The token's account has no write (push) permission on this repository.", 'La cuenta del token no tiene permiso de escritura (push) en este repositorio.'),
+    'Escrita confirmada (branch temporária criada e apagada)': ('Write access confirmed (temporary branch created and deleted)',
+                                                                'Escritura confirmada (rama temporal creada y borrada)'),
+    'Conexão com o GitHub funcionando: o Orquestrador pode publicar neste repositório.': (
+        'GitHub connection working: the Orchestrator can publish to this repository.', 'Conexión con GitHub funcionando: el Orquestador puede publicar en este repositorio.'),
 })
 
 _POR_IDIOMA ={'en': {pt: v[0] for pt, v in LITERAIS.items()}, 'es': {pt: v[1] for pt, v in LITERAIS.items()}}

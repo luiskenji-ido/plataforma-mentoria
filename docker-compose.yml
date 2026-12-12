@@ -95,7 +95,11 @@ services:
         condition: service_healthy
     entrypoint: ["/bin/sh", "-c"]
     command:
+      # Tenta por até 60 s: na inicialização a imagem da Bitnami sobe e derruba o MinIO antes de deixá-lo no ar
       - >-
+        for tentativa in $$(seq 1 30); do
+        mc alias set local http://minio:9000 "$${MINIO_USUARIO}" "$${MINIO_SENHA}" >/dev/null 2>&1 && break;
+        sleep 2; done &&
         mc alias set local http://minio:9000 "$${MINIO_USUARIO}" "$${MINIO_SENHA}" &&
         mc mb --ignore-existing local/mentoria-arquivos &&
         mc anonymous set none local/mentoria-arquivos

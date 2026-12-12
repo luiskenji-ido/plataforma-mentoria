@@ -1,17 +1,20 @@
-# Simulação de MÁQUINA VIRTUAL (AWS EC2) no Docker Desktop — complemento do docker-compose.yml
+# CONTÊINER DOCKER NUMA EC2 — complemento do docker-compose.yml (vale para a EC2 de verdade e para simular no Docker Desktop)
 #
 #   docker compose -f docker-compose.yml -f docker-compose.ec2.yml up -d --build
 #   docker compose -f docker-compose.yml -f docker-compose.ec2.yml down          (-v apaga também os dados)
 #
-# O docker-compose.yml sozinho simula um CONTÊINER gerenciado (App Runner/ECS): lá, de propósito, os agentes ficam
-# desligados e o backup depende de volume. Este arquivo muda para o comportamento de uma EC2:
-#   - HOSPEDAGEM=aws_vm: a tela Ambiente e compatibilidade mostra "AWS · máquina virtual" e libera os agentes;
-#   - disco que não se apaga: volumes para instance/, backups e relatórios dos agentes (DISCO_PERSISTENTE=1);
-#   - imagem com o Chromium (AGENTES=1) para os agentes OmniTest e os prints dos Agentes de Funcionalidades;
-#   - backup pela plataforma: a imagem já leva o mysqldump; os arquivos ficam no volume /dados/backups.
-# O que continua diferente de uma EC2 de verdade: o Agente Orquestrador (corrige o código) precisa do código num
-# repositório Git gravável, e a imagem não leva o .git. Ele só funciona numa VM instalada pelo roteiro (git clone).
-# Para a simulação mais fiel, use uma VM Ubuntu 24.04 (WSL2 ou Multipass) e siga deploy/aws/Roteiro_deploy_AWS.docx.
+# O docker-compose.yml sozinho simula um CONTÊINER GERENCIADO (App Runner/ECS/Cloud Run): lá, de propósito, os agentes
+# ficam desligados e o backup depende de volume. Numa EC2 a máquina é nossa, e este arquivo liga tudo o que a coluna
+# "Contêiner na EC2" da tela Ambiente e compatibilidade promete:
+#   - HOSPEDAGEM=aws_ec2_conteiner: nada encerra processos em segundo plano (os agentes rodam no contêiner web);
+#   - disco que não se apaga (DISCO_PERSISTENTE=1): volumes para instance/, backups e relatórios dos agentes, que na
+#     EC2 ficam no EBS de dados (o Docker guarda os volumes em /var/lib/docker; o painel de infraestrutura usa /data);
+#   - arquivos enviados: no bucket (ARMAZENAMENTO=s3, MinIO aqui e S3 na AWS) ou no volume uploads (ARMAZENAMENTO=local);
+#   - backups agendados: a imagem leva o mysqldump e o worker grava em /dados/backups (volume);
+#   - lembretes e avisos: o serviço worker roda tarefas_agendadas.py --continuo (sem agendador da nuvem);
+#   - agentes OmniTest e prints: imagem com o Chromium (AGENTES=1) e /dev/shm maior para o navegador;
+#   - Agente Orquestrador: a imagem leva o Git; para ele corrigir o código, monte também o docker-compose.orquestrador.yml.
+# Memória: web + worker + MySQL + Chromium pedem pelo menos 4 GB (t3.medium); sem os agentes, 2 GB bastam.
 
 x-ec2: &ec2
   build:
@@ -19,15 +22,18 @@ x-ec2: &ec2
     args:
       AGENTES: "1"
   image: mentoria:ec2
+  # Os agentes gravam relatórios, capturas e o perfil do navegador: sistema de arquivos gravável (como numa VM)
   read_only: false
   tmpfs: !override
     - /tmp
+  shm_size: "1gb"
   environment:
-    HOSPEDAGEM: aws_vm
+    HOSPEDAGEM: aws_ec2_conteiner
     DISCO_PERSISTENTE: "1"
     BACKUP_DIR: /dados/backups
   volumes:
     - instance_ec2:/app/instance
+    - uploads_ec2:/app/uploads
     - backups_ec2:/dados/backups
     - relatorios_ec2:/app/Agent Reports
 
@@ -41,5 +47,6 @@ services:
 
 volumes:
   instance_ec2:
+  uploads_ec2:
   backups_ec2:
   relatorios_ec2:
