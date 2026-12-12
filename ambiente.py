@@ -80,16 +80,16 @@ AGENDAMENTOS_PADRAO = [('Diário', '02:30', 'diario', 7), ('Semanal', '03:00', '
 
 # O que funciona em cada tipo de hospedagem (texto da tela e do instalador): ligado / limitado / desligado
 MATRIZ = [
-    # recurso,                                  vm,          conteiner,                                   gerenciada (PythonAnywhere)
-    ('Telas, cadastros, relatórios e certificados', ('ligado', ''), ('ligado', ''), ('ligado', '')),
-    ('Arquivos enviados, logos e documentos',   ('ligado', ''), ('limitado', 'só com volume montado em /app/uploads e /app/instance'), ('ligado', '')),
-    ('Backups agendados',                       ('ligado', 'serviço privado de backup'), ('ligado', 'serviço privado de backup'), ('ligado', 'serviço privado de backup')),
-    ('Lembretes e avisos automáticos',          ('ligado', 'timer do systemd'), ('limitado', 'agendador da nuvem chamando tarefas_agendadas.py'), ('ligado', 'aba Tasks')),
-    ('E-mail, Google e Microsoft 365',          ('ligado', ''), ('ligado', ''), ('ligado', 'Google e Microsoft exigem conta paga (lista de sites liberados)')),
-    ('Assistente e IAs (Claude / Gemini)',      ('ligado', ''), ('ligado', ''), ('ligado', 'conta paga para acessar as APIs')),
-    ('Agentes de Segurança, Banco e Funcionalidades', ('ligado', ''), ('desligado', 'processos em segundo plano são encerrados'), ('limitado', 'rodam mais devagar')),
-    ('Agentes OmniTest (navegador)',            ('ligado', 'precisa do Chromium'), ('desligado', 'sem navegador no contêiner'), ('desligado', 'sem Chromium')),
-    ('Agente Orquestrador (corrige o código)',  ('ligado', 'precisa do Git'), ('desligado', 'código só de leitura'), ('limitado', 'Git e processos limitados')),
+    # recurso, máquina virtual, contêiner gerenciado, contêiner na EC2 e hospedagem gerenciada (PythonAnywhere)
+    ('Telas, cadastros, relatórios e certificados', ('ligado', ''), ('ligado', ''), ('ligado', ''), ('ligado', '')),
+    ('Arquivos enviados, logos e documentos',   ('ligado', ''), ('limitado', 'só com volume montado em /app/uploads e /app/instance'), ('ligado', 'volume no EBS (ou bucket S3)'), ('ligado', '')),
+    ('Backups agendados',                       ('ligado', 'serviço privado de backup'), ('ligado', 'serviço privado de backup'), ('ligado', 'serviço privado de backup'), ('ligado', 'serviço privado de backup')),
+    ('Lembretes e avisos automáticos',          ('ligado', 'timer do systemd'), ('limitado', 'agendador da nuvem chamando tarefas_agendadas.py'), ('ligado', 'serviço worker do docker compose'), ('ligado', 'aba Tasks')),
+    ('E-mail, Google e Microsoft 365',          ('ligado', ''), ('ligado', ''), ('ligado', ''), ('ligado', 'Google e Microsoft exigem conta paga (lista de sites liberados)')),
+    ('Assistente e IAs (Claude / Gemini)',      ('ligado', ''), ('ligado', ''), ('ligado', ''), ('ligado', 'conta paga para acessar as APIs')),
+    ('Agentes de Segurança, Banco e Funcionalidades', ('ligado', ''), ('desligado', 'processos em segundo plano são encerrados'), ('ligado', 'relatórios no volume do EBS'), ('limitado', 'rodam mais devagar')),
+    ('Agentes OmniTest (navegador)',            ('ligado', 'precisa do Chromium'), ('desligado', 'sem navegador no contêiner'), ('ligado', 'imagem com Chromium (AGENTES=1)'), ('desligado', 'sem Chromium')),
+    ('Agente Orquestrador (corrige o código)',  ('ligado', 'precisa do Git ou do token do GitHub'), ('desligado', 'código só de leitura'), ('ligado', 'publica pela API do GitHub (ou clone Git montado do EBS)'), ('limitado', 'Git e processos limitados')),
 ]
 COLUNAS_MATRIZ = {'vm': 1, 'conteiner': 2, 'conteiner_vm': 3, 'gerenciada': 4, 'computador': 1}
 # Tipos em que a plataforma roda dentro de um contêiner (sem volume, o disco se apaga a cada reinício)

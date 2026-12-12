@@ -74,7 +74,11 @@ def test_conteiner_na_ec2_exige_volume_para_o_disco_persistir(monkeypatch):
 def test_recursos_no_conteiner_da_ec2_com_volumes(monkeypatch, sem_verificacoes_lentas):
     monkeypatch.setenv("HOSPEDAGEM", "aws_ec2_conteiner")
     monkeypatch.setenv("DISCO_PERSISTENTE", "1")
-    monkeypatch.setenv("BACKUP_DIR", "/dados/backups")
+    # Backups saíram da plataforma (Release 1.0.0): ficam no serviço privado mentoria-backup
+    import cliente_backup
+
+    monkeypatch.setattr(cliente_backup, "configurado", lambda: True)
+    monkeypatch.setattr(cliente_backup, "saude", lambda: {"situacao": "Saudável"})
     estados = _estados(ambiente.recursos())
     for chave in ("backup", "arquivos", "agentes", "omnitest", "orquestrador"):
         assert estados[chave] == "ligado", chave
