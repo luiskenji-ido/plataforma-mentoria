@@ -17,6 +17,7 @@ Roda na tarefa de hora em hora (tarefas_agendadas.py), de fato só a cada HORAS_
 import os
 import re
 from datetime import datetime, timedelta
+from fuso import agora as agora_brasilia
 
 FONTE_PRECOS = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'
 HORAS_ENTRE_CONFERENCIAS = 24
@@ -117,7 +118,7 @@ def _variacao_aceitavel(antes, depois):
 # ------------------------------------------------------------------------------
 def _log(tipo, provedor=None, modelo=None, antes=None, depois=None, aplicado=False, detalhe=None, fonte=None):
     from models import db, LogCatalogoIA
-    db.session.add(LogCatalogoIA(data=datetime.now(), tipo=tipo, provedor=provedor, modelo=modelo, antes=antes, depois=depois,
+    db.session.add(LogCatalogoIA(data=agora_brasilia(), tipo=tipo, provedor=provedor, modelo=modelo, antes=antes, depois=depois,
                                  aplicado=aplicado, detalhe=detalhe, fonte=(fonte or '')[:255] or None))
 
 
@@ -132,14 +133,14 @@ def precisa_conferir(agora=None):
         quando = datetime.fromisoformat(ultima.get('data', ''))
     except ValueError:
         return True
-    return (agora or datetime.now()) - quando >= timedelta(hours=HORAS_ENTRE_CONFERENCIAS)
+    return (agora or agora_brasilia()) - quando >= timedelta(hours=HORAS_ENTRE_CONFERENCIAS)
 
 
 def conferir(forcar=False, quem=None, baixar=baixar_precos, listar=listar_modelos_do_provedor, agora=None):
     """Confere preços e modelos. Devolve o resumo (dict) ou None quando ainda não é hora (sem forcar)."""
     import provedores_ia
     from models import db
-    agora = agora or datetime.now()
+    agora = agora or agora_brasilia()
     if not forcar and not precisa_conferir(agora):
         return None
     quem = quem or f'{NOME} (tarefa diária)'

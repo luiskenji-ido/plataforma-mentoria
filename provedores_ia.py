@@ -20,6 +20,7 @@ import os
 import re
 import json
 from datetime import datetime, timedelta
+from fuso import agora as agora_brasilia
 
 PROVEDORES = {
     'claude': ('Claude (Anthropic)', ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN')),
@@ -120,7 +121,7 @@ def modelos(hoje=None, precos_da_tela=True):
     """Todos os modelos (padrão + cadastrados), com os preços da tela: {id: {provedor, nome, entrada, saida, extra,
     reajuste}}. Preço em branco na tela não apaga o preço padrão (só um número preenchido o substitui); reajuste
     anunciado passa a valer sozinho na data."""
-    hoje = (hoje or datetime.now()).strftime('%Y-%m-%d')
+    hoje = (hoje or agora_brasilia()).strftime('%Y-%m-%d')
     precos = _ler('precos', {}) if precos_da_tela else {}
     lista = {}
     for mid, (prov, nome, ent, sai) in MODELOS_PADRAO.items():
@@ -275,7 +276,7 @@ def custo(modelo, tokens_entrada, tokens_saida):
 
 
 def _inicio_do_mes(agora=None):
-    agora = agora or datetime.now()
+    agora = agora or agora_brasilia()
     return agora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
@@ -317,7 +318,7 @@ def _avisar_teto():
         s = situacao_do_orcamento()
         if s['teto'] <= 0:
             return
-        mes = datetime.now().strftime('%Y-%m')
+        mes = agora_brasilia().strftime('%Y-%m')
         aviso = float(regra('ia_aviso_teto_pct') or 80)
         nivel = 'teto' if s['esgotado'] else ('aviso' if s['pct'] >= aviso else None)
         if not nivel:
@@ -337,7 +338,7 @@ def _avisar_teto():
 def registrar(uso, provedor, modelo, tokens_entrada=0, tokens_saida=0, sucesso=True, motivo=None, usuario_id=None, quando=None):
     from models import db, UsoIA
     valor = custo(modelo, tokens_entrada, tokens_saida) if sucesso else 0.0
-    db.session.add(UsoIA(quando=quando or datetime.now(), uso=uso, provedor=provedor, modelo=modelo,
+    db.session.add(UsoIA(quando=quando or agora_brasilia(), uso=uso, provedor=provedor, modelo=modelo,
                          tokens_entrada=tokens_entrada or 0, tokens_saida=tokens_saida or 0, custo_usd=valor,
                          sucesso=sucesso, motivo=(motivo or '')[:300] or None, usuario_id=usuario_id))
     db.session.commit()
@@ -355,7 +356,7 @@ def arquivo_uso_externo():
 
 def anotar_uso_externo(uso, provedor, modelo, tokens_entrada, tokens_saida, sucesso=True, motivo=None):
     """Para processos sem acesso ao banco (Orquestrador): grava uma linha que a plataforma importa depois."""
-    linha = {'quando': datetime.now().isoformat(timespec='seconds'), 'uso': uso, 'provedor': provedor, 'modelo': modelo,
+    linha = {'quando': agora_brasilia().isoformat(timespec='seconds'), 'uso': uso, 'provedor': provedor, 'modelo': modelo,
              'tokens_entrada': int(tokens_entrada or 0), 'tokens_saida': int(tokens_saida or 0), 'sucesso': bool(sucesso),
              'motivo': (motivo or '')[:300]}
     with open(arquivo_uso_externo(), 'a', encoding='utf-8') as f:

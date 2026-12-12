@@ -18,6 +18,7 @@ Responda em português do Brasil.
 - Cor → papel do tema (`static/css/tema.css`, paleta em `tema_plataforma.py`); sem `text-dark`/`bg-white`/`style="color:"` fixos.
 - Escreva "B2B", nunca "Aon".
 - Texto longo no MySQL: `LONGTEXT`.
+- Horário de registro/tela → `fuso.agora()` (servidor roda em UTC), nunca `datetime.now()`; valor em UTC → `fuso.de_utc()`.
 
 ## Limites
 - Nunca: senha de teste no código (só `.env` `OMNITEST_SENHA` ou tela criptografada); incluir `Agent Reports/*` em commit; deixar dados ou notificações de teste para usuários reais.

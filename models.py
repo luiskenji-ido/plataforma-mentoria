@@ -2,6 +2,7 @@
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import UserMixin
 from datetime import datetime, timezone, timedelta
+from fuso import agora as agora_brasilia
 
 from sqlalchemy.dialects.mysql import LONGTEXT
 
@@ -1509,7 +1510,7 @@ class UsoIA(db.Model):
     """Cada chamada a uma IA (com sucesso ou não): base do gasto do mês e do teto."""
     __tablename__ = 'uso_ia'
     id = db.Column(db.Integer, primary_key=True)
-    quando = db.Column(db.DateTime, default=datetime.now, index=True)
+    quando = db.Column(db.DateTime, default=agora_brasilia, index=True)
     uso = db.Column(db.String(30), nullable=False)            # assistente / acompanhamento / orquestrador
     provedor = db.Column(db.String(20), nullable=False)       # claude / gemini
     modelo = db.Column(db.String(80), nullable=False)
@@ -1601,7 +1602,7 @@ class LogCatalogoIA(db.Model):
     """Log do Agente de Preços e Modelos de IA: cada conferência diária, preço atualizado, modelo novo ou fora do ar."""
     __tablename__ = 'log_catalogo_ia'
     id = db.Column(db.Integer, primary_key=True)
-    data = db.Column(db.DateTime, default=datetime.now, nullable=False, index=True)
+    data = db.Column(db.DateTime, default=agora_brasilia, nullable=False, index=True)
     tipo = db.Column(db.String(30), nullable=False)          # conferencia, preco, preco_revisar, modelo_novo, modelo_ausente, erro
     provedor = db.Column(db.String(20), nullable=True)
     modelo = db.Column(db.String(80), nullable=True)

@@ -192,11 +192,26 @@ class AgenteDev(AgenteDoFluxo):
     ROTEIRO = ["Varre 100% do código Python e das telas atrás de regras escritas direto (listas de perfis, poder dado a um perfil, "
                "tamanhos mínimos, faixas de nota e prazos soltos)",
                "Confere se o Gerente de Funcionalidades aprendeu todas as regras nomeadas da plataforma (inclusive as novas)",
-               "Confere se cada regra de perfis (PERFIS_*) é usada no código ou nas telas (regra morta engana quem lê)"]
+               "Confere se cada regra de perfis (PERFIS_*) é usada no código ou nas telas (regra morta engana quem lê)",
+               "Aponta horário gravado sem o fuso de Brasília (o servidor roda em UTC: trilha com 3 h a mais é informação falsa)"]
 
     def rodar(self):
         import re
         import varredura_regras as vr
+        self.etapa("Horários no fuso de Brasília (sem trilha falsa)")
+        horarios = vr.varrer_horarios()
+        por_arquivo = {}
+        for a in horarios:
+            por_arquivo.setdefault(a['arquivo'], []).append(a)
+        self.confere(not horarios, "Todo horário de registro e de tela usa o fuso de Brasília", "DEV",
+                     "Nenhum datetime.now()/utcnow() sem fuso.",
+                     f"{len(horarios)} uso(s) de datetime.now()/utcnow() sem fuso em {len(por_arquivo)} arquivo(s). "
+                     "Rode python agentes_funcionalidades/varredura_regras.py --horarios para a lista.",
+                     "Registro, trilha e tela usam fuso.agora(); valor em UTC passa por fuso.de_utc()", "Alta", alerta=True)
+        for arquivo, lista in sorted(por_arquivo.items(), key=lambda x: -len(x[1]))[:self.LIMITE_ACHADOS]:
+            self.registrar(f"Horário sem fuso: {arquivo} ({len(lista)} uso(s), 1º na linha {lista[0]['linha']})", ALERTA, "DEV",
+                           lista[0]['trecho'], "Registro, trilha e tela usam fuso.agora() (Brasília)", "Alta", lista[0]['sugestao'])
+
         self.etapa("Varredura de 100% do código: regras escritas direto")
         achados = vr.varrer()
         if not achados:

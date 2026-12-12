@@ -155,8 +155,38 @@ def regras_nomeadas(modulo):
     return regras
 
 
+# ------------------------------------------------------------------------------ horário sem fuso (trilha falsa)
+# O servidor roda em UTC: datetime.now() lá é UTC e a tela mostraria 19:28 quando são 16:28 em Brasília. Todo horário que
+# vira registro, trilha ou texto de tela usa fuso.agora(); um valor gravado em UTC passa por fuso.de_utc() antes da tela.
+# Exceção consciente (ex.: medir duração, nome de arquivo técnico): comentário "# fuso: ok (motivo)" na linha.
+MARCA_FUSO_OK = 'fuso: ok'
+HORARIO_SEM_FUSO = re.compile(r'\bdatetime\.(now\(\s*\)|utcnow\(\s*\)|now\b(?!\s*\()|utcnow\b(?!\s*\())')
+
+
+def varrer_horarios():
+    """Cada uso de datetime.now()/utcnow() sem fuso (inclusive default=datetime.now) fora das exceções conscientes."""
+    achados = []
+    for caminho in _arquivos('.py'):
+        if os.path.basename(caminho) == 'fuso.py':
+            continue
+        for n, linha in enumerate(open(caminho, encoding='utf-8').read().splitlines(), 1):
+            codigo = linha.split('#', 1)[0]
+            if MARCA_FUSO_OK in linha or not HORARIO_SEM_FUSO.search(codigo):
+                continue
+            utc = 'utcnow' in codigo
+            achados.append(_achado(caminho, n, 'Horário gravado em UTC' if utc else 'Horário sem fuso', linha,
+                                   'Na tela, converter com fuso.de_utc() (o valor está em UTC).' if utc else
+                                   'Trocar por fuso.agora(): no servidor (UTC) datetime.now() grava 3 h a mais que Brasília.'))
+    return achados
+
+
 if __name__ == '__main__':
     lista = varrer()
     for a in lista:
         print(f"{a['arquivo']}:{a['linha']}  [{a['tipo']}]  {a['trecho']}")
     print(f"\n{len(lista)} regra(s) escrita(s) direto no código.")
+    if '--horarios' in sys.argv:
+        horarios = varrer_horarios()
+        for a in horarios:
+            print(f"{a['arquivo']}:{a['linha']}  [{a['tipo']}]  {a['trecho']}")
+        print(f"\n{len(horarios)} horário(s) sem o fuso de Brasília.")

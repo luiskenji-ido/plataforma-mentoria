@@ -16,6 +16,8 @@ citados. Sua tarefa é decidir se a correção é de código e, se for, entregar
   `@local.com` bloqueadas em produção.
 - Colunas novas no banco entram também na lista `colunas_novas` de `atualizar_estrutura_banco()` em app.py
   (`ALTER TABLE ... ADD COLUMN ...`), porque o SQLite não migra sozinho.
+- Horário: o servidor roda em UTC. Todo horário que vira registro, trilha ou texto de tela usa `fuso.agora()`
+  (Brasília), nunca `datetime.now()`; valor gravado em UTC (`datetime.utcnow`) passa por `fuso.de_utc()` antes da tela.
 
 ## Como responder
 1. Leia o achado, o prompt do agente e os arquivos. Confirme se o problema existe de fato no código mostrado.
