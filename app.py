@@ -8749,9 +8749,134 @@ def provedores_ia_view():
     import credenciais_agentes
     import provedores_ia
     credenciais_agentes.carregar(app.config['SECRET_KEY'])
+    import github_integracao
+    credenciais = credenciais_agentes.situacao(app.config['SECRET_KEY'])
     return render_template('provedores_ia.html', r=provedores_ia.resumo_para_tela(), usos=provedores_ia.USOS,
                            provedores=provedores_ia.PROVEDORES, maximo=provedores_ia.MAXIMO_NA_ORDEM,
-                           credenciais=credenciais_agentes.situacao(app.config['SECRET_KEY']), comite=_comite_para_tela())
+                           credenciais=credenciais, comite=_comite_para_tela(), github=_github_para_tela(credenciais),
+                           modos_github=github_integracao.MODOS)
+
+
+def _auditoria_github():
+    import github_integracao
+    try:
+        return github_integracao.auditoria_recente()
+    except Exception:
+        db.session.rollback()   # banco sem a tabela (migração pendente): a tela abre mesmo assim
+        return []
+
+
+@app.template_filter('fromjson_lista')
+def _fromjson_lista(texto):
+    import json as _json
+    try:
+        valor = _json.loads(texto or '[]')
+    except ValueError:
+        return []
+    return valor if isinstance(valor, list) else []
+
+
+def _github_para_tela(credenciais):
+    """Bloco GitHub da tela: status (configurada / não configurada / inválida), token mascarado e configuração."""
+    import github_integracao
+    campos = {c['chave']: c for c in credenciais if c.get('grupo') == 'github'}
+    token = campos.get('GITHUB_TOKEN', {})
+    teste = github_integracao.ultimo_teste()
+    if token.get('ilegivel'):
+        status = 'invalida'
+    elif not token.get('origem'):
+        status = 'nao_configurada'
+    elif teste and not teste.get('ok'):
+        status = 'invalida'
+    else:
+        status = 'configurada'
+    config = github_integracao.configuracao()
+    return {'status': status, 'mascara': token.get('mascara'), 'origem': token.get('origem'), 'teste': teste,
+            'atualizado_em': token.get('atualizado_em'), 'por': token.get('por'),
+            'repositorio': config['repositorio'], 'branch': config['branch'], 'modo': config['modo']}
+
+
+def _salvar_credencial(chave, valor):
+    import credenciais_agentes
+    from models import CredencialAgente
+    registro = CredencialAgente.query.filter_by(chave=chave).first()
+    if registro is None:
+        registro = CredencialAgente(chave=chave)
+        db.session.add(registro)
+    registro.valor_cifrado = credenciais_agentes.cifrar(valor, app.config['SECRET_KEY'])
+    registro.atualizado_por_id = current_user.id
+    registro.atualizado_em = datetime.now()
+
+
+@app.route('/admin/provedores-ia/github', methods=['POST'])
+@login_required
+def credencial_github():
+    """Salva ou remove a credencial do GitHub (token cifrado; repositório, branch e modo). O token nunca volta à tela."""
+    import credenciais_agentes
+    import github_integracao
+    from models import CredencialAgente
+    bloqueio = _somente_administrador()
+    if bloqueio:
+        return bloqueio
+    idioma = current_user.idioma
+    voltar = redirect(url_for('provedores_ia_view') + '#blocoGithub')
+    if request.form.get('acao') == 'remover':
+        CredencialAgente.query.filter_by(chave='GITHUB_TOKEN').delete()
+        db.session.commit()
+        github_integracao.esquecer_ultimo_teste()
+        credenciais_agentes.carregar(app.config['SECRET_KEY'], forcar=True)
+        app.logger.info("Token do GitHub removido pelo usuário %s", current_user.id)
+        flash(tt('Token do GitHub removido. O Orquestrador volta a usar o push do Git local (se houver).', idioma), 'success')
+        return voltar
+    valores = {'GITHUB_TOKEN': (request.form.get('github_token') or '').strip(),
+               'GITHUB_REPOSITORIO': (request.form.get('github_repositorio') or '').strip(),
+               'GITHUB_BRANCH': (request.form.get('github_branch') or '').strip(),
+               'GITHUB_MODO_COMMIT': (request.form.get('github_modo') or '').strip()}
+    erros = []
+    for chave, valor in valores.items():
+        if valor:
+            erro = credenciais_agentes.validar(chave, valor)
+            if erro:
+                erros.append(f"{tt(credenciais_agentes.CAMPOS[chave][0], idioma)}: {tt(erro, idioma)}")
+    if erros:
+        flash(' · '.join(erros), 'danger')
+        return voltar
+    atual = github_integracao.configuracao()
+    mudou_config = any(valores[c] and valores[c] != atual[k] for c, k in (('GITHUB_REPOSITORIO', 'repositorio'), ('GITHUB_BRANCH', 'branch')))
+    for chave, valor in valores.items():
+        if valor:
+            _salvar_credencial(chave, valor)
+    db.session.commit()
+    credenciais_agentes.carregar(app.config['SECRET_KEY'], forcar=True)
+    if valores['GITHUB_TOKEN'] or mudou_config:
+        github_integracao.esquecer_ultimo_teste()   # o status volta a valer depois de um novo teste
+    app.logger.info("Credencial do GitHub atualizada pelo usuário %s (token %s)", current_user.id, 'trocado' if valores['GITHUB_TOKEN'] else 'mantido')
+    flash(tt('Configuração do GitHub salva. Clique em Testar conexão para conferir o token e a permissão de escrita.', idioma), 'success')
+    return voltar
+
+
+@app.route('/admin/provedores-ia/github/testar', methods=['POST'])
+@login_required
+def testar_github():
+    """Testa o token digitado (antes de salvar) ou o salvo: válido, não expirado, acesso e escrita no repositório.
+    Responde em JSON sem nunca devolver o token."""
+    import credenciais_agentes
+    import github_integracao
+    if current_user.tipo_usuario not in PERFIS_ADMINISTRACAO_SISTEMA:
+        return jsonify({'ok': False, 'mensagem': tt('Acesso restrito ao Administrador.', current_user.idioma)}), 403
+    credenciais_agentes.carregar(app.config['SECRET_KEY'], forcar=True)
+    config = github_integracao.configuracao()
+    digitado = (request.form.get('github_token') or '').strip()
+    repositorio = (request.form.get('github_repositorio') or '').strip() or config['repositorio']
+    branch = (request.form.get('github_branch') or '').strip() or config['branch']
+    resultado = github_integracao.testar_conexao(digitado or config['token'], repositorio, branch)
+    if not digitado and config['token'] and repositorio == config['repositorio'] and branch == config['branch']:
+        github_integracao.guardar_ultimo_teste(resultado)   # status da credencial salva (Configurada / Inválida)
+    app.logger.info("Teste de conexão com o GitHub (%s, %s): %s", repositorio, branch, 'ok' if resultado['ok'] else 'falhou')
+    idioma = current_user.idioma
+    return jsonify({'ok': resultado['ok'], 'mensagem': tt(resultado.get('mensagem') or '', idioma), 'login': resultado.get('login'),
+                    'expira_em': resultado.get('expira_em'), 'tipo': resultado.get('tipo'), 'testou': 'digitado' if digitado else 'salvo',
+                    'itens': [{'ok': i['ok'], 'texto': tt(i['texto'], idioma)} for i in resultado['itens']]})
 
 
 def _comite_para_tela():
@@ -9587,6 +9712,7 @@ def agentes_orquestrador():
                            ignorados=[{**ignorados[c['id']], **c} for c in correcoes if c['id'] in ignorados],
                            ambiente=ambiente_orq.capacidades(), provedores=ia.provedores_disponiveis(), estado=estado,
                            em_execucao=_orquestrador_em_execucao(estado), historico=executor.historico(),
+                           auditoria_github=_auditoria_github(),
                            equipes=executor.EQUIPES_VALIDACAO, rdm_abertas=mudancas.abertas(),
                            rdm_para_commit=mudancas.aprovadas_para_commit())
 

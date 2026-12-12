@@ -2857,6 +2857,78 @@ LITERAIS.update({
     'Pedir o código do MFA também no login pelo Google': ('Also ask for the MFA code on Google sign-in', 'Pedir el código del MFA también al entrar con Google'),
 })
 
+# GitHub: token de desenvolvedor, teste de conexão e commits do Agente Orquestrador por Pull Request
+LITERAIS.update({
+    'GitHub (commits automáticos do Agente Orquestrador)': ('GitHub (automatic commits by the Orchestrator Agent)', 'GitHub (commits automáticos del Agente Orquestador)'),
+    'O Orquestrador publica as correções aprovadas pela API do GitHub, sem precisar de Git no servidor. Use um token com escopo "repo" (clássico) ou com "Contents: write" e "Pull requests: write" (permissões detalhadas), só para este repositório.': (
+        'The Orchestrator publishes approved fixes through the GitHub API, with no Git needed on the server. Use a token with the "repo" scope (classic) or with "Contents: write" and "Pull requests: write" (fine-grained), only for this repository.',
+        'El Orquestador publica las correcciones aprobadas por la API de GitHub, sin necesitar Git en el servidor. Usa un token con el alcance "repo" (clásico) o con "Contents: write" y "Pull requests: write" (permisos detallados), solo para este repositorio.'),
+    'Último teste': ('Last test', 'Última prueba'),
+    'conta': ('account', 'cuenta'),
+    'vence em': ('expires on', 'vence el'),
+    'Token salvo ainda não testado: clique em Testar conexão.': ('Saved token not tested yet: click Test connection.', 'Token guardado aún no probado: haz clic en Probar conexión.'),
+    'Token de desenvolvedor do GitHub (PAT)': ('GitHub developer token (PAT)', 'Token de desarrollador de GitHub (PAT)'),
+    'deixe em branco para manter': ('leave blank to keep', 'deja en blanco para mantener'),
+    'Mostrar ou ocultar o token': ('Show or hide the token', 'Mostrar u ocultar el token'),
+    'Salvo': ('Saved', 'Guardado'),
+    'Repositório (owner/repo)': ('Repository (owner/repo)', 'Repositorio (owner/repo)'),
+    'Branch padrão': ('Default branch', 'Rama predeterminada'),
+    'Como o Orquestrador publica': ('How the Orchestrator publishes', 'Cómo publica el Orquestador'),
+    'Testar conexão': ('Test connection', 'Probar conexión'),
+    'Remover o token do GitHub? O Orquestrador deixa de publicar pela API.': (
+        'Remove the GitHub token? The Orchestrator stops publishing through the API.', '¿Quitar el token de GitHub? El Orquestador deja de publicar por la API.'),
+    'Remover token': ('Remove token', 'Quitar token'),
+    'Salvar / atualizar': ('Save / update', 'Guardar / actualizar'),
+    'Testando a conexão com o GitHub…': ('Testing the connection to GitHub…', 'Probando la conexión con GitHub…'),
+    'Configurada': ('Configured', 'Configurada'),
+    'Inválida': ('Invalid', 'Inválida'),
+    'Não configurada': ('Not configured', 'No configurada'),
+    'Não foi possível testar agora. Tente de novo.': ("Couldn't test right now. Try again.", 'No fue posible probar ahora. Inténtalo de nuevo.'),
+    'Fechar este Pull Request e apagar a branch dele?': ('Close this Pull Request and delete its branch?', '¿Cerrar este Pull Request y borrar su rama?'),
+    'Fechar PR': ('Close PR', 'Cerrar PR'),
+    'Auditoria das publicações no GitHub': ('GitHub publishing audit', 'Auditoría de las publicaciones en GitHub'),
+    'Repositório e branch': ('Repository and branch', 'Repositorio y rama'),
+    'Commit': ('Commit', 'Commit'),
+    'Quem': ('Who', 'Quién'),
+    'Nenhuma publicação pelo GitHub ainda.': ('No GitHub publishing yet.', 'Aún no hay publicaciones por GitHub.'),
+    'Token do GitHub removido. O Orquestrador volta a usar o push do Git local (se houver).': (
+        'GitHub token removed. The Orchestrator goes back to the local Git push (if any).', 'Token de GitHub quitado. El Orquestador vuelve al push del Git local (si existe).'),
+    'Configuração do GitHub salva. Clique em Testar conexão para conferir o token e a permissão de escrita.': (
+        'GitHub settings saved. Click Test connection to check the token and write permission.',
+        'Configuración de GitHub guardada. Haz clic en Probar conexión para verificar el token y el permiso de escritura.'),
+    'Pull Request para a branch (revisão antes de entrar)': ('Pull Request to the branch (review before merging)', 'Pull Request a la rama (revisión antes de entrar)'),
+    'Commit direto na branch': ('Direct commit to the branch', 'Commit directo en la rama'),
+    'Repositório do código (owner/repo)': ('Code repository (owner/repo)', 'Repositorio del código (owner/repo)'),
+    'Branch padrão dos commits': ('Default branch for commits', 'Rama predeterminada de los commits'),
+    'Token de desenvolvedor do GitHub': ('GitHub developer token', 'Token de desarrollador de GitHub'),
+    'PR aberto': ('PR open', 'PR abierto'),
+    'Commit publicado': ('Commit published', 'Commit publicado'),
+    'Falhou': ('Failed', 'Falló'),
+    'PR fechado': ('PR closed', 'PR cerrado'),
+    'Informe o token do GitHub.': ('Enter the GitHub token.', 'Indica el token de GitHub.'),
+    'Token do GitHub inválido ou expirado. Gere um novo token e cadastre de novo.': (
+        'Invalid or expired GitHub token. Create a new token and register it again.', 'Token de GitHub inválido o vencido. Genera un token nuevo y regístralo de nuevo.'),
+    'Limite de chamadas da API do GitHub atingido. Tente de novo mais tarde.': ('GitHub API rate limit reached. Try again later.',
+                                                                              'Se alcanzó el límite de llamadas de la API de GitHub. Inténtalo más tarde.'),
+    'Repositório ou branch não encontrado, ou o token não tem acesso a ele. Confira o owner/repo e a branch.': (
+        "Repository or branch not found, or the token can't access it. Check owner/repo and the branch.",
+        'Repositorio o rama no encontrados, o el token no tiene acceso. Revisa el owner/repo y la rama.'),
+    'Repositório inválido: use o formato owner/repo (ex.: minha-conta/plataforma-mentoria).': (
+        'Invalid repository: use the owner/repo format (e.g. my-account/plataforma-mentoria).', 'Repositorio inválido: usa el formato owner/repo (ej.: mi-cuenta/plataforma-mentoria).'),
+    'Repositório inválido: use o formato owner/repo.': ('Invalid repository: use the owner/repo format.', 'Repositorio inválido: usa el formato owner/repo.'),
+    'Nome de branch inválido.': ('Invalid branch name.', 'Nombre de rama inválido.'),
+    'O token do GitHub parece incompleto: confira e cole de novo (sem espaços).': (
+        'The GitHub token looks incomplete: check it and paste again (no spaces).', 'El token de GitHub parece incompleto: revísalo y pégalo de nuevo (sin espacios).'),
+    'O token clássico precisa do escopo "repo" para fazer commit e abrir Pull Request.': (
+        'The classic token needs the "repo" scope to commit and open Pull Requests.', 'El token clásico necesita el alcance "repo" para hacer commit y abrir Pull Request.'),
+    'A conta do token não tem permissão de escrita (push) neste repositório.': (
+        "The token's account has no write (push) permission on this repository.", 'La cuenta del token no tiene permiso de escritura (push) en este repositorio.'),
+    'Escrita confirmada (branch temporária criada e apagada)': ('Write access confirmed (temporary branch created and deleted)',
+                                                                'Escritura confirmada (rama temporal creada y borrada)'),
+    'Conexão com o GitHub funcionando: o Orquestrador pode publicar neste repositório.': (
+        'GitHub connection working: the Orchestrator can publish to this repository.', 'Conexión con GitHub funcionando: el Orquestador puede publicar en este repositorio.'),
+})
+
 _POR_IDIOMA ={'en': {pt: v[0] for pt, v in LITERAIS.items()}, 'es': {pt: v[1] for pt, v in LITERAIS.items()}}
 
 

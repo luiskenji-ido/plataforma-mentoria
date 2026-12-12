@@ -136,12 +136,12 @@
 </div>
 
 <!-- Credenciais dos agentes: cifradas no banco, nunca exibidas de volta (só o Administrador vê esta área) -->
-<details class="card shadow-sm border-0 mb-3" id="cardCredenciaisIa" {% if credenciais | selectattr('ilegivel') | list or not (credenciais | selectattr('origem') | list) %}open{% endif %}>
+<details class="card shadow-sm border-0 mb-3" id="cardCredenciaisIa" {% if credenciais | selectattr('ilegivel') | list or not (credenciais | selectattr('origem') | list) or (github.origem and (github.status != 'configurada' or not github.teste)) %}open{% endif %}>
     <summary class="card-header bg-white fw-bold text-primary" style="cursor: pointer;"><i class="bi bi-key-fill"></i> {{ tt('Credenciais dos agentes e integrações') }}
-        <span class="small text-muted fw-normal">· {{ credenciais | selectattr('origem') | list | length }}/{{ credenciais | length }} {{ tt('configurada(s)') }}</span></summary>
+        <span class="small text-muted fw-normal">· {{ credenciais | rejectattr('grupo', 'equalto', 'github') | selectattr('origem') | list | length }}/{{ credenciais | rejectattr('grupo', 'equalto', 'github') | list | length }} {{ tt('configurada(s)') }}</span></summary>
     <form method="POST" action="{{ url_for('credenciais_agentes_ia') }}" class="card-body" autocomplete="off">
         <p class="small text-muted">{{ tt('Ficam cifradas no banco e nunca aparecem na tela depois de salvas. Deixe em branco para manter o valor atual. O que estiver no .env vale enquanto nada for cadastrado aqui.') }}</p>
-        {% for c in credenciais %}
+        {% for c in credenciais if c.grupo != 'github' %}
         <div class="row g-2 align-items-center mb-2">
             <div class="col-md-5"><label class="form-label small fw-bold mb-0" for="cred_{{ c.chave }}">{{ tt(c.nome) }}</label>
                 <div class="small">
@@ -180,7 +180,111 @@
         </div>
         <div class="text-end"><button class="btn btn-primary btn-sm fw-bold px-3" type="submit"><i class="bi bi-shield-lock"></i> {{ tt('Salvar credenciais') }}</button></div>
     </form>
+
+    <!-- GITHUB: token de desenvolvedor para os commits automáticos do Agente Orquestrador -->
+    {% set rotulos_gh = {'configurada': ('Configurada', 'success'), 'nao_configurada': ('Não configurada', 'warning'), 'invalida': ('Inválida', 'danger')} %}
+    <div class="card-body border-top" id="blocoGithub">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+            <div>
+                <div class="fw-bold"><i class="bi bi-github"></i> {{ tt('GitHub (commits automáticos do Agente Orquestrador)') }}</div>
+                <div class="small text-muted">{{ tt('O Orquestrador publica as correções aprovadas pela API do GitHub, sem precisar de Git no servidor. Use um token com escopo "repo" (clássico) ou com "Contents: write" e "Pull requests: write" (permissões detalhadas), só para este repositório.') }}</div>
+            </div>
+            <span class="badge text-bg-{{ rotulos_gh[github.status][1] }} fs-6" id="statusGithub">{{ tt(rotulos_gh[github.status][0]) }}</span>
+        </div>
+        {% if github.teste %}
+        <div class="small mb-2 {{ 'text-success' if github.teste.ok else 'text-danger' }}" id="ultimoTesteGithub">
+            <i class="bi {{ 'bi-check-circle-fill' if github.teste.ok else 'bi-x-circle-fill' }}"></i>
+            {{ tt('Último teste') }} {{ github.teste.quando[:16] | replace('T', ' ') }}: {{ tt(github.teste.mensagem or '') }}
+            {% if github.teste.login %}· {{ tt('conta') }} {{ github.teste.login }}{% endif %}{% if github.teste.expira_em %} · {{ tt('vence em') }} {{ github.teste.expira_em }}{% endif %}
+        </div>
+        {% elif github.origem %}<div class="small text-warning-emphasis mb-2">{{ tt('Token salvo ainda não testado: clique em Testar conexão.') }}</div>{% endif %}
+        <form method="POST" action="{{ url_for('credencial_github') }}" autocomplete="off" id="formGithub">
+            <div class="row g-2">
+                <div class="col-md-6">
+                    <label class="form-label small fw-bold mb-1" for="github_token">{{ tt('Token de desenvolvedor do GitHub (PAT)') }}</label>
+                    <div class="input-group input-group-sm">
+                        <input type="password" class="form-control" id="github_token" name="github_token" autocomplete="new-password" spellcheck="false"
+                               placeholder="{{ (github.mascara ~ ' — ' ~ tt('deixe em branco para manter')) if github.mascara else 'github_pat_… / ghp_…' }}">
+                        <button class="btn btn-outline-secondary" type="button" id="btnMostrarToken" aria-pressed="false" aria-controls="github_token"
+                                aria-label="{{ tt('Mostrar ou ocultar o token') }}" title="{{ tt('Mostrar ou ocultar o token') }}"><i class="bi bi-eye"></i></button>
+                    </div>
+                    {% if github.mascara %}<div class="form-text">{{ tt('Salvo') }}: <code>{{ github.mascara }}</code>{% if github.origem == 'env' %} ({{ tt('vem do .env') }}){% endif %}{% if github.atualizado_em %} · {{ github.atualizado_em.strftime('%d/%m/%Y %H:%M') }}{% endif %}{% if github.por %} · {{ github.por }}{% endif %}</div>{% endif %}
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-bold mb-1" for="github_repositorio">{{ tt('Repositório (owner/repo)') }}</label>
+                    <input type="text" class="form-control form-control-sm" id="github_repositorio" name="github_repositorio" value="{{ github.repositorio }}" spellcheck="false" maxlength="140">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-bold mb-1" for="github_branch">{{ tt('Branch padrão') }}</label>
+                    <input type="text" class="form-control form-control-sm" id="github_branch" name="github_branch" value="{{ github.branch }}" spellcheck="false" maxlength="200">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-bold mb-1" for="github_modo">{{ tt('Como o Orquestrador publica') }}</label>
+                    <select class="form-select form-select-sm" id="github_modo" name="github_modo">
+                        {% for m, nome_m in modos_github.items() %}<option value="{{ m }}" {{ 'selected' if github.modo == m }}>{{ tt(nome_m) }}</option>{% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div id="resultadoTesteGithub" class="small mt-2" role="status" aria-live="polite"></div>
+            <div class="d-flex flex-wrap gap-2 justify-content-end mt-2">
+                <button type="button" class="btn btn-outline-primary btn-sm fw-bold" id="btnTestarGithub"><i class="bi bi-plug"></i> {{ tt('Testar conexão') }}</button>
+                {% if github.origem == 'tela' or github.status == 'invalida' %}
+                <button type="submit" class="btn btn-outline-danger btn-sm fw-bold" name="acao" value="remover" id="btnRemoverGithub"
+                        onclick="return confirm({{ tt('Remover o token do GitHub? O Orquestrador deixa de publicar pela API.')|tojson|forceescape }});"><i class="bi bi-trash"></i> {{ tt('Remover token') }}</button>
+                {% endif %}
+                <button type="submit" class="btn btn-primary btn-sm fw-bold" name="acao" value="salvar" id="btnSalvarGithub"><i class="bi bi-shield-lock"></i> {{ tt('Salvar / atualizar') }}</button>
+            </div>
+        </form>
+    </div>
 </details>
+<script>
+(function () {
+    if (location.hash === '#blocoGithub') { document.getElementById('cardCredenciaisIa').open = true; }   // voltou de salvar/remover
+    var campo = document.getElementById('github_token'), olho = document.getElementById('btnMostrarToken');
+    olho.addEventListener('click', function () {
+        var mostrar = campo.type === 'password';
+        campo.type = mostrar ? 'text' : 'password';
+        olho.setAttribute('aria-pressed', mostrar ? 'true' : 'false');
+        olho.innerHTML = mostrar ? '<i class="bi bi-eye-slash"></i>' : '<i class="bi bi-eye"></i>';
+    });
+    var botao = document.getElementById('btnTestarGithub'), saida = document.getElementById('resultadoTesteGithub');
+    botao.addEventListener('click', function () {
+        var dados = new FormData(document.getElementById('formGithub'));
+        dados.delete('acao');
+        botao.disabled = true;
+        saida.className = 'small mt-2 text-muted';
+        saida.textContent = {{ tt('Testando a conexão com o GitHub…')|tojson }};
+        var token = document.querySelector('meta[name="csrf-token"]');
+        fetch({{ url_for('testar_github')|tojson }}, {method: 'POST', body: dados, credentials: 'same-origin',
+               headers: {'X-CSRFToken': token ? token.content : ''}})
+            .then(function (r) { return r.json(); })
+            .then(function (r) {
+                saida.className = 'small mt-2 ' + (r.ok ? 'text-success' : 'text-danger');
+                saida.textContent = '';
+                var titulo = document.createElement('div');
+                titulo.className = 'fw-bold';
+                titulo.textContent = r.mensagem;
+                saida.appendChild(titulo);
+                (r.itens || []).forEach(function (i) {
+                    if (i.texto === r.mensagem) { return; }   // a falha já é o título
+                    var linha = document.createElement('div');
+                    linha.textContent = (i.ok ? '✓ ' : '✗ ') + i.texto;
+                    saida.appendChild(linha);
+                });
+                if (r.testou === 'salvo') {
+                    var selo = document.getElementById('statusGithub');
+                    selo.className = 'badge fs-6 text-bg-' + (r.ok ? 'success' : 'danger');
+                    selo.textContent = r.ok ? {{ tt('Configurada')|tojson }} : {{ tt('Inválida')|tojson }};
+                }
+            })
+            .catch(function () {
+                saida.className = 'small mt-2 text-danger';
+                saida.textContent = {{ tt('Não foi possível testar agora. Tente de novo.')|tojson }};
+            })
+            .finally(function () { botao.disabled = false; });
+    });
+})();
+</script>
 
 <!-- PREÇOS E MODELOS -->
 <div class="row g-3 mb-3">

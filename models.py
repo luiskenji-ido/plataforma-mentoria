@@ -1608,3 +1608,25 @@ class LogCatalogoIA(db.Model):
     aplicado = db.Column(db.Boolean, default=False, nullable=False)
     detalhe = db.Column(TextoLongo, nullable=True)
     fonte = db.Column(db.String(255), nullable=True)
+
+
+class CommitOrquestrador(db.Model):
+    """Auditoria dos commits do Agente Orquestrador pela API do GitHub (github_integracao.py): quando, quem, arquivos,
+    hash e link do commit ou do Pull Request e o resultado. Nunca guarda o token."""
+    __tablename__ = 'commit_orquestrador'
+    id = db.Column(db.Integer, primary_key=True)
+    data = db.Column(db.DateTime, default=datetime.now, nullable=False, index=True)
+    usuario = db.Column(db.String(120), nullable=True)
+    repositorio = db.Column(db.String(150), nullable=True)
+    branch_base = db.Column(db.String(200), nullable=True)
+    ramo = db.Column(db.String(200), nullable=True)
+    modo = db.Column(db.String(10), nullable=True)                 # pr | direto
+    status = db.Column(db.String(20), nullable=False)              # pr_aberto, publicado, falhou, pr_fechado
+    sha = db.Column(db.String(40), nullable=True)
+    url = db.Column(db.String(300), nullable=True)
+    pr_url = db.Column(db.String(300), nullable=True)
+    pr_numero = db.Column(db.Integer, nullable=True)
+    arquivos = db.Column(TextoLongo, nullable=True)                # JSON: lista de caminhos
+    mensagem = db.Column(db.String(255), nullable=True)
+    erro = db.Column(TextoLongo, nullable=True)
+    rdm = db.Column(db.String(30), nullable=True)

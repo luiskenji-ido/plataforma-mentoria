@@ -81,10 +81,20 @@ def capacidades():
     # Cloud Run / App Engine e AWS Lambda encerram o processo ao fim da requisição e apagam o disco
     efemero = (onde == 'GCP' and bool(os.environ.get('K_SERVICE') or os.environ.get('GAE_SERVICE'))) or onde == 'AWS · Lambda'
     chromium = _chromium()
+    github = _github_configurado()
+    if repositorio and gravavel:
+        texto_git = f"Repositório Git gravável (ramo {ramo})"
+    elif github:
+        texto_git = 'Sem Git neste servidor: a cópia do código é feita por pasta e o commit sai pela API do GitHub.'
+    else:
+        texto_git = 'Sem repositório Git gravável: o código daqui não pode ser corrigido nem ir para commit.'
+    if github:
+        texto_push = f"Publicação pela API do GitHub: {github['repositorio']} ({'Pull Request para ' if github['modo'] == 'pr' else 'commit direto em '}{github['branch']})"
+    else:
+        texto_push = f"Push para {remoto}" if remoto else 'Sem remoto "origin" nem token do GitHub: cadastre o token em Provedores de IA › Credenciais.'
     itens = {
-        'git': {'ok': repositorio and gravavel, 'texto': f"Repositório Git gravável (ramo {ramo})" if repositorio and gravavel
-                else 'Sem repositório Git gravável: o código daqui não pode ser corrigido nem ir para commit.'},
-        'push': {'ok': bool(remoto), 'texto': f"Push para {remoto}" if remoto else 'Sem remoto "origin": o push não é possível.'},
+        'git': {'ok': bool((repositorio and gravavel) or github), 'texto': texto_git},
+        'push': {'ok': bool(remoto or github), 'texto': texto_push},
         'segundo_plano': {'ok': not efemero, 'texto': 'Processos em segundo plano permitidos' if not efemero
                           else 'Cloud Run, App Engine e AWS Lambda encerram processos fora da requisição: a validação não roda aqui.'},
         'persistente': {'ok': not efemero, 'texto': 'Disco persistente' if not efemero
@@ -94,7 +104,21 @@ def capacidades():
     }
     pode_corrigir = itens['git']['ok'] and itens['segundo_plano']['ok'] and itens['persistente']['ok']
     return {'nome': onde, 'ramo': ramo, 'remoto': remoto, 'itens': itens, 'pode_corrigir': pode_corrigir,
-            'pode_validar_tudo': pode_corrigir and chromium, 'pode_push': pode_corrigir and bool(remoto)}
+            'pode_validar_tudo': pode_corrigir and chromium, 'pode_push': pode_corrigir and bool(remoto or github),
+            'github': github or None}
+
+
+def _github_configurado():
+    """Configuração do GitHub (sem o token) quando o token está cadastrado; senão None."""
+    try:
+        import sys
+        if RAIZ not in sys.path:
+            sys.path.insert(0, RAIZ)
+        import github_integracao
+        config = github_integracao.configuracao()
+    except Exception:
+        return None
+    return {k: config[k] for k in ('repositorio', 'branch', 'modo')} if config['token'] else None
 
 
 def _recarregar_gunicorn():

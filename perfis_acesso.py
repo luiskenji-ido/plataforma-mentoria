@@ -64,7 +64,7 @@ MODULOS = {
                     'agentes_orquestrador', 'iniciar_orquestrador', 'ignorar_correcao', 'estado_orquestrador_json',
                     'diff_orquestrador', 'confirmar_orquestrador', 'rollback_orquestrador', 'desfazer_orquestrador',
                     'parar_orquestrador', 'provedores_ia_view', 'provedores_ia_uso', 'provedores_ia_precos',
-                    'provedores_ia_modelos', 'provedores_ia_conferir'], False),
+                    'provedores_ia_modelos', 'provedores_ia_conferir', 'credencial_github', 'testar_github'], False),
     'assistente': ('Assistente da plataforma (chat) e base de conhecimento', 'bi-chat-dots',
                    ['assistente', 'assistente_perguntar', 'assistente_conversa', 'assistente_ultima_conversa', 'assistente_excluir_conversa',
                     'assistente_documentos', 'assistente_situacao_documento', 'assistente_excluir_documento',

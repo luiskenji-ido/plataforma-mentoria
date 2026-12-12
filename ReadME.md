@@ -253,6 +253,16 @@ mentoria/
 		Emergência (perdeu o acesso de um Administrador): flask --app app admin-emergencia --email voce@instituicao.org
 		(no Docker: docker compose exec web flask --app app admin-emergencia --email ...). Senha provisória, desbloqueio e MFA refeito.
 
+	🐙 GitHub: commits automáticos do Agente Orquestrador (github_integracao.py)
+		Provedores de IA e custos › Credenciais › GitHub: token de desenvolvedor (PAT), repositório (owner/repo, padrão
+		luiskenji-ido/plataforma-mentoria), branch padrão e modo. Token clássico com escopo "repo" ou de permissões detalhadas
+		com "Contents: write" e "Pull requests: write", só deste repositório. Fica cifrado no banco e a tela mostra só ••••1234.
+		Testar conexão: token válido e não expirado, acesso ao repositório e à branch e escrita (cria e apaga uma branch temporária).
+		Modo padrão Pull Request: o Orquestrador publica numa branch orquestrador/<data> e abre PR para a branch configurada; o
+		site usa a correção quando o PR for aceito e o deploy rodar. Commit direto é opção (branch protegida recusa).
+		Sem .git no servidor (contêiner da EC2), a cópia do código é feita por pasta e o commit sai pela API. Antes de publicar,
+		confere o token e se os arquivos mudaram no GitHub desde a cópia (conflito). Auditoria na tela do Orquestrador.
+
 	🔄 Agente de Preços e Modelos de IA (agente_catalogo_ia.py)
 		Uma vez por dia (tarefa de hora em hora) confere o preço de cada modelo na tabela pública de preços (PRECOS_IA_FONTE_URL
 		para outra fonte) e, com a chave do provedor, a lista de modelos do próprio provedor (não gasta tokens). Preço que mudou é
